@@ -803,6 +803,21 @@ func buildRepositoryRulesetFromArgs(args map[string]any) (github.RepositoryRules
 		if !ok {
 			return github.RepositoryRuleset{}, utils.NewToolResultError("bypass_actors parameter must be an array of objects")
 		}
+		for i, actor := range bypassActorsArr {
+			actorMap, ok := actor.(map[string]any)
+			if !ok {
+				return github.RepositoryRuleset{}, utils.NewToolResultError(fmt.Sprintf("bypass_actors[%d] must be an object", i))
+			}
+			// github.BypassActor recognizes only these three keys; any other key
+			// (e.g. a "bypass_modes" typo) is silently discarded by JSON
+			// unmarshal, which would grant the actor the default "always" bypass
+			// mode instead of the caller's intended value.
+			for key := range actorMap {
+				if key != "actor_id" && key != "actor_type" && key != "bypass_mode" {
+					return github.RepositoryRuleset{}, utils.NewToolResultError(fmt.Sprintf("bypass_actors[%d]: unsupported or unrecognized key: %q", i, key))
+				}
+			}
+		}
 		payload["bypass_actors"] = bypassActorsArr
 	}
 

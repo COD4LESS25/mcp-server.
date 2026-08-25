@@ -698,6 +698,40 @@ func Test_CreateRepositoryRuleset(t *testing.T) {
 		assert.Equal(t, github.BypassMode("exempt"), *capturedBody.BypassActors[0].BypassMode)
 	})
 
+	t.Run("unrecognized bypass_actors key is rejected", func(t *testing.T) {
+		// "bypass_modes" is a plausible typo for "bypass_mode". github.BypassActor
+		// only recognizes actor_id/actor_type/bypass_mode, so an unknown key is
+		// silently discarded during JSON unmarshal -- and because the API
+		// defaults an omitted bypass_mode to "always", the resulting actor would
+		// get broader bypass rights than the caller requested.
+		called := false
+		client := mustNewGHClient(t, MockHTTPClientWithHandlers(map[string]http.HandlerFunc{
+			"POST /repos/{owner}/{repo}/rulesets": func(w http.ResponseWriter, _ *http.Request) {
+				called = true
+				w.WriteHeader(http.StatusCreated)
+			},
+		}))
+		deps := BaseDeps{Client: client}
+		handler := toolDef.Handler(deps)
+		request := createMCPRequest(map[string]any{
+			"level":       "repository",
+			"owner":       "owner",
+			"repo":        "repo",
+			"name":        "x",
+			"enforcement": "active",
+			"rules":       []any{map[string]any{"type": "creation"}},
+			"bypass_actors": []any{
+				map[string]any{"actor_type": "Team", "actor_id": float64(1), "bypass_modes": "pull_request"},
+			},
+		})
+
+		result, err := handler(ContextWithDeps(context.Background(), deps), &request)
+		require.NoError(t, err)
+		require.True(t, result.IsError)
+		assert.Contains(t, getErrorResult(t, result).Text, "bypass_modes")
+		assert.False(t, called, "request must not be sent when a bypass_actors key is unrecognized")
+	})
+
 	t.Run("unrecognized top-level condition key is rejected", func(t *testing.T) {
 		// "ref_names" is a plausible typo for the real condition key "ref_name".
 		// github.RepositoryRulesetConditions silently drops unknown keys during
