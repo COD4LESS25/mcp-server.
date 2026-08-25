@@ -17,16 +17,27 @@ func TestOAuthScopeCatalog(t *testing.T) {
 	assert.NotContains(t, defaults, string(Workflow))
 	assert.Contains(t, supported, string(Codespace))
 	assert.NotContains(t, defaults, string(Codespace))
+	assert.Contains(t, supported, string(AdminOrg))
+	assert.NotContains(t, defaults, string(AdminOrg))
+	assert.Contains(t, supported, string(ReadEnterprise))
+	assert.NotContains(t, defaults, string(ReadEnterprise))
+	assert.Contains(t, supported, string(AdminEnterprise))
+	assert.NotContains(t, defaults, string(AdminEnterprise))
 }
 
 func TestScopeChecks(t *testing.T) {
 	assert.True(t, HasAll([]string{"repo", "workflow"}, Repo, Workflow))
 	assert.False(t, HasAll([]string{"repo"}, Repo, Workflow))
 	assert.True(t, HasAll([]string{"admin:org"}, ReadOrg))
+	assert.True(t, HasAll([]string{"admin:enterprise"}, ReadEnterprise))
+	assert.False(t, HasAll([]string{"read:enterprise"}, AdminEnterprise))
 	assert.True(t, HasAllScopeNames([]string{"admin:org"}, []string{"read:org"}))
+	assert.True(t, HasAllScopeNames([]string{"admin:enterprise"}, []string{"read:enterprise"}))
 	assert.False(t, HasAllScopeNames([]string{"repo"}, []string{"repo", "workflow"}))
 	assert.Nil(t, ChallengeAll([]string{"repo", "workflow"}, Repo, Workflow))
 	assert.Equal(t, []string{"repo", "workflow"}, ChallengeAll([]string{"repo"}, Repo, Workflow))
+	assert.Nil(t, ChallengeAll([]string{"admin:enterprise"}, ReadEnterprise))
+	assert.Equal(t, []string{"read:enterprise"}, ChallengeAll([]string{"repo"}, ReadEnterprise))
 }
 
 func TestDynamicChallenge(t *testing.T) {
@@ -57,4 +68,5 @@ func TestScopeHierarchy(t *testing.T) {
 	assert.Contains(t, ScopeHierarchy[WritePackages], ReadPackages)
 	assert.Contains(t, ScopeHierarchy[User], ReadUser)
 	assert.Contains(t, ScopeHierarchy[User], UserEmail)
+	assert.Contains(t, ScopeHierarchy[AdminEnterprise], ReadEnterprise)
 }

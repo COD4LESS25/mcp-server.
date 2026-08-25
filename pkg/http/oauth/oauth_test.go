@@ -588,6 +588,9 @@ func TestSupportedScopes(t *testing.T) {
 		"repo",
 		"delete_repo",
 		"read:org",
+		"admin:org",
+		"read:enterprise",
+		"admin:enterprise",
 		"read:user",
 		"user:email",
 		"read:packages",
@@ -608,6 +611,13 @@ func TestDefaultScopesRequiresExplicitDeleteRepoOptIn(t *testing.T) {
 	assert.Contains(t, SupportedScopes, "delete_repo")
 	assert.NotContains(t, DefaultScopes, "delete_repo")
 	assert.Contains(t, DefaultScopes, "repo")
+}
+
+func TestDefaultScopesRequiresExplicitHighPrivilegeOptIn(t *testing.T) {
+	for _, scope := range []string{"admin:org", "read:enterprise", "admin:enterprise"} {
+		assert.Contains(t, SupportedScopes, scope)
+		assert.NotContains(t, DefaultScopes, scope)
+	}
 }
 
 func TestProtectedResourceResponseFormat(t *testing.T) {
