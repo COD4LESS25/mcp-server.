@@ -16,21 +16,25 @@
               "type": "number"
             },
             "actor_type": {
-              "description": "The type of actor that can bypass a ruleset",
+              "description": "The type of actor that can bypass a ruleset. 'EnterpriseOwner' and 'EnterpriseRole' are only valid for 'enterprise' level rulesets.",
               "enum": [
                 "Integration",
                 "OrganizationAdmin",
                 "RepositoryRole",
                 "Team",
-                "DeployKey"
+                "DeployKey",
+                "User",
+                "EnterpriseOwner",
+                "EnterpriseRole"
               ],
               "type": "string"
             },
             "bypass_mode": {
-              "description": "When the specified actor can bypass the ruleset",
+              "description": "When the specified actor can bypass the ruleset. 'pull_request' only applies to branch rulesets and is not valid for the 'DeployKey' actor type. 'exempt' means rules are not run for that actor and no bypass audit entry is created.",
               "enum": [
                 "always",
-                "pull_request"
+                "pull_request",
+                "exempt"
               ],
               "type": "string"
             }

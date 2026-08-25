@@ -694,13 +694,13 @@ func rulesetWriteProperties() map[string]*jsonschema.Schema {
 					},
 					"actor_type": {
 						Type:        "string",
-						Enum:        []any{"Integration", "OrganizationAdmin", "RepositoryRole", "Team", "DeployKey"},
-						Description: "The type of actor that can bypass a ruleset",
+						Enum:        []any{"Integration", "OrganizationAdmin", "RepositoryRole", "Team", "DeployKey", "User", "EnterpriseOwner", "EnterpriseRole"},
+						Description: "The type of actor that can bypass a ruleset. 'EnterpriseOwner' and 'EnterpriseRole' are only valid for 'enterprise' level rulesets.",
 					},
 					"bypass_mode": {
 						Type:        "string",
-						Enum:        []any{"always", "pull_request"},
-						Description: "When the specified actor can bypass the ruleset",
+						Enum:        []any{"always", "pull_request", "exempt"},
+						Description: "When the specified actor can bypass the ruleset. 'pull_request' only applies to branch rulesets and is not valid for the 'DeployKey' actor type. 'exempt' means rules are not run for that actor and no bypass audit entry is created.",
 					},
 				},
 			},
@@ -731,6 +731,8 @@ func buildRepositoryRulesetFromArgs(args map[string]any) (github.RepositoryRules
 	}
 
 	requestedRuleTypes := make([]string, 0, len(rules))
+	requestedRuleParameters := make(map[string]map[string]any, len(rules))
+	seenRuleTypes := make(map[string]bool, len(rules))
 	for _, rule := range rules {
 		ruleMap, ok := rule.(map[string]any)
 		if !ok {
@@ -740,7 +742,21 @@ func buildRepositoryRulesetFromArgs(args map[string]any) (github.RepositoryRules
 		if !ok || ruleType == "" {
 			return github.RepositoryRuleset{}, utils.NewToolResultError("each rule must have a non-empty string 'type' field")
 		}
+		if seenRuleTypes[ruleType] {
+			// github.RepositoryRulesetRules has a single field per rule type, so a
+			// second rule of the same type would silently overwrite the first
+			// during the round-trip below rather than producing two rules.
+			return github.RepositoryRuleset{}, utils.NewToolResultError(fmt.Sprintf("duplicate rule type: %q (a ruleset may only have one rule of each type)", ruleType))
+		}
+		seenRuleTypes[ruleType] = true
 		requestedRuleTypes = append(requestedRuleTypes, ruleType)
+		if parameters, exists := ruleMap["parameters"]; exists && parameters != nil {
+			parametersMap, ok := parameters.(map[string]any)
+			if !ok {
+				return github.RepositoryRuleset{}, utils.NewToolResultError(fmt.Sprintf("rule %q: parameters must be an object", ruleType))
+			}
+			requestedRuleParameters[ruleType] = parametersMap
+		}
 	}
 
 	payload := map[string]any{
@@ -775,26 +791,66 @@ func buildRepositoryRulesetFromArgs(args map[string]any) (github.RepositoryRules
 		return github.RepositoryRuleset{}, utils.NewToolResultErrorFromErr("failed to parse ruleset request", err)
 	}
 
-	// github.RepositoryRulesetRules.UnmarshalJSON silently discards rule types it
-	// does not recognize, which would let a typo create a weaker ruleset than the
-	// caller requested. Verify every requested rule type survived the round-trip.
-	appliedRuleTypes, errResult := rulesetAppliedRuleTypes(ruleset.Rules)
+	// github.RepositoryRulesetRules.UnmarshalJSON silently discards rule types and
+	// rule parameters it does not recognize, which would let a typo (e.g.
+	// "require_code_owners_review" instead of "require_code_owner_review") create
+	// a weaker ruleset than the caller requested. Verify every requested rule
+	// type, and every supplied parameter key within it, survived the round-trip.
+	appliedRules, errResult := rulesetAppliedRules(ruleset.Rules)
 	if errResult != nil {
 		return github.RepositoryRuleset{}, errResult
 	}
 	for _, ruleType := range requestedRuleTypes {
-		if !appliedRuleTypes[ruleType] {
+		appliedParameters, ok := appliedRules[ruleType]
+		if !ok {
 			return github.RepositoryRuleset{}, utils.NewToolResultError(fmt.Sprintf("unsupported or unrecognized rule type: %q", ruleType))
+		}
+		for key, value := range requestedRuleParameters[ruleType] {
+			if _, ok := appliedParameters[key]; ok {
+				continue
+			}
+			if isZeroJSONValue(value) {
+				// A caller-supplied zero value (false, 0, "", empty array/object)
+				// is indistinguishable from an omitted field once round-tripped
+				// through a struct field tagged `omitempty`, so it isn't proof of
+				// an unrecognized key.
+				continue
+			}
+			return github.RepositoryRuleset{}, utils.NewToolResultError(fmt.Sprintf("rule %q: unsupported or unrecognized parameter: %q", ruleType, key))
 		}
 	}
 
 	return ruleset, nil
 }
 
-// rulesetAppliedRuleTypes marshals the parsed rules back to the API's array form
-// and returns the set of rule types that were actually retained.
-func rulesetAppliedRuleTypes(rules *github.RepositoryRulesetRules) (map[string]bool, *mcp.CallToolResult) {
-	applied := map[string]bool{}
+// isZeroJSONValue reports whether v is the JSON zero value for its type
+// (false, 0, "", nil, or an empty array/object). Such values are
+// indistinguishable from an omitted field once round-tripped through a Go
+// struct field tagged `omitempty`.
+func isZeroJSONValue(v any) bool {
+	switch value := v.(type) {
+	case nil:
+		return true
+	case bool:
+		return !value
+	case float64:
+		return value == 0
+	case string:
+		return value == ""
+	case []any:
+		return len(value) == 0
+	case map[string]any:
+		return len(value) == 0
+	default:
+		return false
+	}
+}
+
+// rulesetAppliedRules marshals the parsed rules back to the API's array form
+// and returns, for each rule type that was actually retained, the set of
+// parameter keys the corresponding go-github struct recognized.
+func rulesetAppliedRules(rules *github.RepositoryRulesetRules) (map[string]map[string]any, *mcp.CallToolResult) {
+	applied := map[string]map[string]any{}
 	if rules == nil {
 		return applied, nil
 	}
@@ -803,13 +859,18 @@ func rulesetAppliedRuleTypes(rules *github.RepositoryRulesetRules) (map[string]b
 		return nil, utils.NewToolResultErrorFromErr("failed to validate ruleset rules", err)
 	}
 	var ruleObjects []struct {
-		Type string `json:"type"`
+		Type       string         `json:"type"`
+		Parameters map[string]any `json:"parameters"`
 	}
 	if err := json.Unmarshal(raw, &ruleObjects); err != nil {
 		return nil, utils.NewToolResultErrorFromErr("failed to validate ruleset rules", err)
 	}
 	for _, rule := range ruleObjects {
-		applied[rule.Type] = true
+		parameters := rule.Parameters
+		if parameters == nil {
+			parameters = map[string]any{}
+		}
+		applied[rule.Type] = parameters
 	}
 	return applied, nil
 }

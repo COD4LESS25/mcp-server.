@@ -29,10 +29,15 @@ func TestScopeChecks(t *testing.T) {
 	assert.True(t, HasAll([]string{"repo", "workflow"}, Repo, Workflow))
 	assert.False(t, HasAll([]string{"repo"}, Repo, Workflow))
 	assert.True(t, HasAll([]string{"admin:org"}, ReadOrg))
+	assert.True(t, HasAll([]string{"admin:enterprise"}, ReadEnterprise))
+	assert.False(t, HasAll([]string{"read:enterprise"}, AdminEnterprise))
 	assert.True(t, HasAllScopeNames([]string{"admin:org"}, []string{"read:org"}))
+	assert.True(t, HasAllScopeNames([]string{"admin:enterprise"}, []string{"read:enterprise"}))
 	assert.False(t, HasAllScopeNames([]string{"repo"}, []string{"repo", "workflow"}))
 	assert.Nil(t, ChallengeAll([]string{"repo", "workflow"}, Repo, Workflow))
 	assert.Equal(t, []string{"repo", "workflow"}, ChallengeAll([]string{"repo"}, Repo, Workflow))
+	assert.Nil(t, ChallengeAll([]string{"admin:enterprise"}, ReadEnterprise))
+	assert.Equal(t, []string{"read:enterprise"}, ChallengeAll([]string{"repo"}, ReadEnterprise))
 }
 
 func TestDynamicChallenge(t *testing.T) {

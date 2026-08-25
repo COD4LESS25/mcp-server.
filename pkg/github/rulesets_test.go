@@ -529,6 +529,145 @@ func Test_CreateRepositoryRuleset(t *testing.T) {
 		assert.Contains(t, getErrorResult(t, result).Text, "rules parameter must be an array")
 	})
 
+	t.Run("duplicate rule type", func(t *testing.T) {
+		called := false
+		client := mustNewGHClient(t, MockHTTPClientWithHandlers(map[string]http.HandlerFunc{
+			"POST /repos/{owner}/{repo}/rulesets": func(w http.ResponseWriter, _ *http.Request) {
+				called = true
+				w.WriteHeader(http.StatusCreated)
+			},
+		}))
+		deps := BaseDeps{Client: client}
+		handler := toolDef.Handler(deps)
+		request := createMCPRequest(map[string]any{
+			"level":       "repository",
+			"owner":       "owner",
+			"repo":        "repo",
+			"name":        "x",
+			"enforcement": "active",
+			"rules": []any{
+				map[string]any{"type": "creation"},
+				map[string]any{"type": "creation"},
+			},
+		})
+
+		result, err := handler(ContextWithDeps(context.Background(), deps), &request)
+		require.NoError(t, err)
+		require.True(t, result.IsError)
+		assert.Contains(t, getErrorResult(t, result).Text, "duplicate rule type")
+		assert.False(t, called, "request must not be sent when rules contain a duplicate type")
+	})
+
+	t.Run("unrecognized rule parameter is rejected even though the rule type is valid", func(t *testing.T) {
+		// "require_code_owners_review" is a plausible typo for the real
+		// pull_request parameter "require_code_owner_review". go-github's
+		// generated UnmarshalJSON silently drops unknown parameter keys, so
+		// without this check the ruleset would be created with the weaker
+		// default (false) instead of surfacing the mistake.
+		called := false
+		client := mustNewGHClient(t, MockHTTPClientWithHandlers(map[string]http.HandlerFunc{
+			"POST /repos/{owner}/{repo}/rulesets": func(w http.ResponseWriter, _ *http.Request) {
+				called = true
+				w.WriteHeader(http.StatusCreated)
+			},
+		}))
+		deps := BaseDeps{Client: client}
+		handler := toolDef.Handler(deps)
+		request := createMCPRequest(map[string]any{
+			"level":       "repository",
+			"owner":       "owner",
+			"repo":        "repo",
+			"name":        "x",
+			"enforcement": "active",
+			"rules": []any{
+				map[string]any{
+					"type": "pull_request",
+					"parameters": map[string]any{
+						"require_code_owners_review": true, // typo: should be require_code_owner_review
+					},
+				},
+			},
+		})
+
+		result, err := handler(ContextWithDeps(context.Background(), deps), &request)
+		require.NoError(t, err)
+		require.True(t, result.IsError)
+		assert.Contains(t, getErrorResult(t, result).Text, "require_code_owners_review")
+		assert.False(t, called, "request must not be sent when a rule parameter is unrecognized")
+	})
+
+	t.Run("zero-valued parameters are not flagged as unrecognized", func(t *testing.T) {
+		// Scalar fields without `omitempty` (like required_approving_review_count)
+		// always round-trip, but slice fields with `omitempty` (like
+		// allowed_merge_methods) vanish from the response when empty. An
+		// explicit zero value supplied by the caller must not be misread as an
+		// unsupported parameter key.
+		var capturedBody []byte
+		client := mustNewGHClient(t, MockHTTPClientWithHandlers(map[string]http.HandlerFunc{
+			"POST /repos/{owner}/{repo}/rulesets": func(w http.ResponseWriter, r *http.Request) {
+				capturedBody, _ = io.ReadAll(r.Body)
+				w.WriteHeader(http.StatusCreated)
+				_, _ = w.Write(capturedBody)
+			},
+		}))
+		deps := BaseDeps{Client: client}
+		handler := toolDef.Handler(deps)
+		request := createMCPRequest(map[string]any{
+			"level":       "repository",
+			"owner":       "owner",
+			"repo":        "repo",
+			"name":        "x",
+			"enforcement": "active",
+			"rules": []any{
+				map[string]any{
+					"type": "pull_request",
+					"parameters": map[string]any{
+						"required_approving_review_count": float64(0),
+						"allowed_merge_methods":           []any{},
+					},
+				},
+			},
+		})
+
+		result, err := handler(ContextWithDeps(context.Background(), deps), &request)
+		require.NoError(t, err)
+		if result.IsError {
+			t.Fatalf("unexpected error: %s", getErrorResult(t, result).Text)
+		}
+		assert.NotEmpty(t, capturedBody)
+	})
+
+	t.Run("bypass_actors accepts exempt bypass mode and enterprise actor types", func(t *testing.T) {
+		var capturedBody github.RepositoryRuleset
+		client := mustNewGHClient(t, MockHTTPClientWithHandlers(map[string]http.HandlerFunc{
+			"POST /enterprises/{enterprise}/rulesets": func(w http.ResponseWriter, r *http.Request) {
+				body, _ := io.ReadAll(r.Body)
+				_ = json.Unmarshal(body, &capturedBody)
+				w.WriteHeader(http.StatusCreated)
+				_, _ = w.Write(body)
+			},
+		}))
+		deps := BaseDeps{Client: client}
+		handler := toolDef.Handler(deps)
+		request := createMCPRequest(map[string]any{
+			"level":       "enterprise",
+			"enterprise":  "acme",
+			"name":        "enterprise protection",
+			"enforcement": "active",
+			"rules":       []any{map[string]any{"type": "creation"}},
+			"bypass_actors": []any{
+				map[string]any{"actor_type": "EnterpriseOwner", "bypass_mode": "exempt"},
+			},
+		})
+
+		result, err := handler(ContextWithDeps(context.Background(), deps), &request)
+		require.NoError(t, err)
+		require.False(t, result.IsError)
+		require.Len(t, capturedBody.BypassActors, 1)
+		assert.Equal(t, github.BypassActorType("EnterpriseOwner"), *capturedBody.BypassActors[0].ActorType)
+		assert.Equal(t, github.BypassMode("exempt"), *capturedBody.BypassActors[0].BypassMode)
+	})
+
 	t.Run("organization level", func(t *testing.T) {
 		client := mustNewGHClient(t, MockHTTPClientWithHandlers(map[string]http.HandlerFunc{
 			"POST /orgs/{org}/rulesets": func(w http.ResponseWriter, r *http.Request) {
