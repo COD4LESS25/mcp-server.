@@ -1,8 +1,10 @@
 {
   "annotations": {
+    "idempotentHint": false,
+    "readOnlyHint": false,
     "title": "Create repository ruleset"
   },
-  "description": "Create a new ruleset for a repository",
+  "description": "Create a new ruleset at the repository, organization, or enterprise level",
   "inputSchema": {
     "properties": {
       "bypass_actors": {
@@ -50,16 +52,33 @@
         ],
         "type": "string"
       },
+      "enterprise": {
+        "description": "Enterprise slug. Required when level is 'enterprise'.",
+        "type": "string"
+      },
+      "level": {
+        "description": "The level at which the ruleset is configured:\n- 'repository': A ruleset on a single repository (requires 'owner' and 'repo').\n- 'organization': A ruleset covering repositories in an organization (requires 'org').\n- 'enterprise': A ruleset covering repositories across an enterprise (requires 'enterprise').",
+        "enum": [
+          "repository",
+          "organization",
+          "enterprise"
+        ],
+        "type": "string"
+      },
       "name": {
         "description": "The name of the ruleset",
         "type": "string"
       },
+      "org": {
+        "description": "Organization name. Required when level is 'organization'.",
+        "type": "string"
+      },
       "owner": {
-        "description": "Repository owner",
+        "description": "Repository owner. Required when level is 'repository'.",
         "type": "string"
       },
       "repo": {
-        "description": "Repository name",
+        "description": "Repository name. Required when level is 'repository'.",
         "type": "string"
       },
       "rules": {
@@ -83,18 +102,18 @@
         "type": "array"
       },
       "target": {
-        "description": "The target of the ruleset. Defaults to 'branch'",
+        "description": "The target of the ruleset. Defaults to 'branch'. 'repository' is only valid for 'organization' and 'enterprise' level rulesets.",
         "enum": [
           "branch",
           "tag",
-          "push"
+          "push",
+          "repository"
         ],
         "type": "string"
       }
     },
     "required": [
-      "owner",
-      "repo",
+      "level",
       "name",
       "enforcement",
       "rules"

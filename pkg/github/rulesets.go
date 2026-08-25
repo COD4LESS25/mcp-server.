@@ -14,20 +14,89 @@ import (
 	"github.com/github/github-mcp-server/pkg/scopes"
 	"github.com/github/github-mcp-server/pkg/translations"
 	"github.com/github/github-mcp-server/pkg/utils"
-	"github.com/google/go-github/v87/github"
+	"github.com/google/go-github/v89/github"
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// RepositoryRulesetRead creates a tool for read operations on a repository's
-// rulesets and rule suites. The operation is selected with the "method"
-// parameter.
+// rulesetLevelDescription documents the "level" parameter shared by the
+// ruleset read and write tools.
+const rulesetLevelDescription = "The level at which the ruleset is configured:\n" +
+	"- 'repository': A ruleset on a single repository (requires 'owner' and 'repo').\n" +
+	"- 'organization': A ruleset covering repositories in an organization (requires 'org').\n" +
+	"- 'enterprise': A ruleset covering repositories across an enterprise (requires 'enterprise')."
+
+// rulesetReadScopeAccess declares the exhaustive scope challenge policy for
+// repository_ruleset_read. The exact scope challenged depends on the "level"
+// argument: repository reads need "repo", organization reads need "read:org",
+// and enterprise reads need "read:enterprise". A missing or unrecognized
+// level returns no challenge so normal handler validation produces the error.
+func rulesetReadScopeAccess() inventory.ScopeAccess {
+	return scopes.DynamicChallenge(
+		[]scopes.Scope{scopes.Repo, scopes.ReadOrg, scopes.ReadEnterprise},
+		func([]string) bool {
+			// Repository-level reads may target public repositories, so the
+			// tool stays visible even for tokens without any of these scopes.
+			return true
+		},
+		func(arguments map[string]any, activeScopes []string) []string {
+			level, ok := arguments["level"].(string)
+			if !ok {
+				return nil
+			}
+			switch level {
+			case "repository":
+				return scopes.ChallengeAll(activeScopes, scopes.Repo)
+			case "organization":
+				return scopes.ChallengeAll(activeScopes, scopes.ReadOrg)
+			case "enterprise":
+				return scopes.ChallengeAll(activeScopes, scopes.ReadEnterprise)
+			default:
+				return nil
+			}
+		},
+	)
+}
+
+// rulesetWriteScopeAccess declares the exhaustive scope challenge policy for
+// create_repository_ruleset. The exact scope challenged depends on the
+// "level" argument: repository writes need "repo", organization writes need
+// "admin:org", and enterprise writes need "admin:enterprise". A missing or
+// unrecognized level returns no challenge so normal handler validation
+// produces the error.
+func rulesetWriteScopeAccess() inventory.ScopeAccess {
+	return scopes.DynamicChallenge(
+		[]scopes.Scope{scopes.Repo, scopes.AdminOrg, scopes.AdminEnterprise},
+		func([]string) bool { return true },
+		func(arguments map[string]any, activeScopes []string) []string {
+			level, ok := arguments["level"].(string)
+			if !ok {
+				return nil
+			}
+			switch level {
+			case "repository":
+				return scopes.ChallengeAll(activeScopes, scopes.Repo)
+			case "organization":
+				return scopes.ChallengeAll(activeScopes, scopes.AdminOrg)
+			case "enterprise":
+				return scopes.ChallengeAll(activeScopes, scopes.AdminEnterprise)
+			default:
+				return nil
+			}
+		},
+	)
+}
+
+// RepositoryRulesetRead creates a tool for read operations on rulesets and
+// rule suites at the repository, organization, or enterprise level. The
+// level is selected with the "level" parameter and the operation with the
+// "method" parameter.
 func RepositoryRulesetRead(t translations.TranslationHelperFunc) inventory.ServerTool {
 	return NewTool(
 		ToolsetMetadataGovernance,
 		mcp.Tool{
 			Name:        "repository_ruleset_read",
-			Description: t("TOOL_REPOSITORY_RULESET_READ_DESCRIPTION", "Read a repository's rulesets and rule suites. Select the operation with the 'method' parameter."),
+			Description: t("TOOL_REPOSITORY_RULESET_READ_DESCRIPTION", "Read rulesets and rule suites at the repository, organization, or enterprise level. Select the level with the 'level' parameter and the operation with the 'method' parameter."),
 			Annotations: &mcp.ToolAnnotations{
 				Title:        t("TOOL_REPOSITORY_RULESET_READ_USER_TITLE", "Read repository rulesets"),
 				ReadOnlyHint: true,
@@ -35,23 +104,36 @@ func RepositoryRulesetRead(t translations.TranslationHelperFunc) inventory.Serve
 			InputSchema: WithPagination(&jsonschema.Schema{
 				Type: "object",
 				Properties: map[string]*jsonschema.Schema{
+					"level": {
+						Type:        "string",
+						Enum:        []any{"repository", "organization", "enterprise"},
+						Description: rulesetLevelDescription,
+					},
 					"method": {
 						Type: "string",
 						Enum: []any{"get", "list", "get_rules_for_branch", "list_rule_suites", "get_rule_suite"},
 						Description: "Operation to perform:\n" +
-							"- 'get': Get a specific ruleset by ID (requires 'ruleset_id').\n" +
-							"- 'list': List all rulesets for the repository.\n" +
-							"- 'get_rules_for_branch': Get all rules that apply to a branch (requires 'branch').\n" +
-							"- 'list_rule_suites': List rule suites, the evaluations of rules against pushes.\n" +
-							"- 'get_rule_suite': Get a specific rule suite by ID (requires 'rule_suite_id').",
+							"- 'get': Get a specific ruleset by ID (requires 'ruleset_id'). Supported at every level.\n" +
+							"- 'list': List all rulesets. Supported at every level.\n" +
+							"- 'get_rules_for_branch': Get all rules that apply to a branch (requires 'branch'). Repository level only.\n" +
+							"- 'list_rule_suites': List rule suites, the evaluations of rules against pushes. Repository level only.\n" +
+							"- 'get_rule_suite': Get a specific rule suite by ID (requires 'rule_suite_id'). Repository level only.",
 					},
 					"owner": {
 						Type:        "string",
-						Description: "Repository owner",
+						Description: "Repository owner. Required when level is 'repository'.",
 					},
 					"repo": {
 						Type:        "string",
-						Description: "Repository name",
+						Description: "Repository name. Required when level is 'repository'.",
+					},
+					"org": {
+						Type:        "string",
+						Description: "Organization name. Required when level is 'organization'.",
+					},
+					"enterprise": {
+						Type:        "string",
+						Description: "Enterprise slug. Required when level is 'enterprise'.",
 					},
 					"ruleset_id": {
 						Type:        "number",
@@ -59,7 +141,7 @@ func RepositoryRulesetRead(t translations.TranslationHelperFunc) inventory.Serve
 					},
 					"includes_parents": {
 						Type:        "boolean",
-						Description: "Include rulesets configured at higher levels that also apply. Defaults to true. Used by the 'get' and 'list' methods.",
+						Description: "Include rulesets configured at higher levels that also apply. Defaults to true. Used by the 'get' and 'list' methods at the repository level.",
 					},
 					"branch": {
 						Type:        "string",
@@ -88,20 +170,16 @@ func RepositoryRulesetRead(t translations.TranslationHelperFunc) inventory.Serve
 						Description: "Rule suite ID. Required for the 'get_rule_suite' method.",
 					},
 				},
-				Required: []string{"method", "owner", "repo"},
+				Required: []string{"level", "method"},
 			}),
 		},
-		[]scopes.Scope{scopes.Repo},
+		rulesetReadScopeAccess(),
 		func(ctx context.Context, deps ToolDependencies, _ *mcp.CallToolRequest, args map[string]any) (*mcp.CallToolResult, any, error) {
+			level, err := RequiredParam[string](args, "level")
+			if err != nil {
+				return utils.NewToolResultError(err.Error()), nil, nil
+			}
 			method, err := RequiredParam[string](args, "method")
-			if err != nil {
-				return utils.NewToolResultError(err.Error()), nil, nil
-			}
-			owner, err := RequiredParam[string](args, "owner")
-			if err != nil {
-				return utils.NewToolResultError(err.Error()), nil, nil
-			}
-			repo, err := RequiredParam[string](args, "repo")
 			if err != nil {
 				return utils.NewToolResultError(err.Error()), nil, nil
 			}
@@ -111,145 +189,149 @@ func RepositoryRulesetRead(t translations.TranslationHelperFunc) inventory.Serve
 				return nil, nil, fmt.Errorf("failed to get GitHub client: %w", err)
 			}
 
-			switch strings.ToLower(method) {
-			case "get":
-				rulesetID, err := RequiredBigInt(args, "ruleset_id")
-				if err != nil {
-					return utils.NewToolResultError(err.Error()), nil, nil
-				}
-				// GetRuleset always sends includes_parents; default to the
-				// GitHub API default of true when the caller omits it.
-				includesParents := true
-				if _, ok := args["includes_parents"]; ok {
-					includesParents, err = OptionalParam[bool](args, "includes_parents")
-					if err != nil {
-						return utils.NewToolResultError(err.Error()), nil, nil
-					}
-				}
-				result, err := GetRepositoryRuleset(ctx, client, owner, repo, rulesetID, includesParents)
-				return result, nil, err
-			case "list":
-				pagination, err := OptionalPaginationParams(args)
-				if err != nil {
-					return utils.NewToolResultError(err.Error()), nil, nil
-				}
-				var includesParents *bool
-				if _, ok := args["includes_parents"]; ok {
-					v, err := OptionalParam[bool](args, "includes_parents")
-					if err != nil {
-						return utils.NewToolResultError(err.Error()), nil, nil
-					}
-					includesParents = &v
-				}
-				result, err := ListRepositoryRulesets(ctx, client, owner, repo, includesParents, pagination)
-				return result, nil, err
-			case "get_rules_for_branch":
-				branch, err := RequiredParam[string](args, "branch")
-				if err != nil {
-					return utils.NewToolResultError(err.Error()), nil, nil
-				}
-				pagination, err := OptionalPaginationParams(args)
-				if err != nil {
-					return utils.NewToolResultError(err.Error()), nil, nil
-				}
-				result, err := GetRepositoryRulesForBranch(ctx, client, owner, repo, branch, pagination)
-				return result, nil, err
-			case "list_rule_suites":
-				filters, err := ruleSuiteFiltersFromArgs(args)
-				if err != nil {
-					return utils.NewToolResultError(err.Error()), nil, nil
-				}
-				pagination, err := OptionalPaginationParams(args)
-				if err != nil {
-					return utils.NewToolResultError(err.Error()), nil, nil
-				}
-				result, err := ListRepositoryRuleSuites(ctx, client, owner, repo, filters, pagination)
-				return result, nil, err
-			case "get_rule_suite":
-				ruleSuiteID, err := RequiredBigInt(args, "rule_suite_id")
-				if err != nil {
-					return utils.NewToolResultError(err.Error()), nil, nil
-				}
-				result, err := GetRepositoryRuleSuite(ctx, client, owner, repo, ruleSuiteID)
-				return result, nil, err
+			switch strings.ToLower(level) {
+			case "repository":
+				return repositoryRulesetReadRepository(ctx, client, strings.ToLower(method), args)
+			case "organization":
+				return repositoryRulesetReadOrganization(ctx, client, strings.ToLower(method), args)
+			case "enterprise":
+				return repositoryRulesetReadEnterprise(ctx, client, strings.ToLower(method), args)
 			default:
-				return utils.NewToolResultError(fmt.Sprintf("unknown method: %q", method)), nil, nil
+				return utils.NewToolResultError(fmt.Sprintf("unknown level: %q (expected 'repository', 'organization', or 'enterprise')", level)), nil, nil
 			}
 		},
 	)
 }
 
-// OrganizationRepositoryRulesetRead creates a tool for read operations on an
-// organization's repository rulesets. The operation is selected with the
-// "method" parameter.
-func OrganizationRepositoryRulesetRead(t translations.TranslationHelperFunc) inventory.ServerTool {
-	return NewTool(
-		ToolsetMetadataGovernance,
-		mcp.Tool{
-			Name:        "organization_repository_ruleset_read",
-			Description: t("TOOL_ORGANIZATION_REPOSITORY_RULESET_READ_DESCRIPTION", "Read an organization's repository rulesets. Select the operation with the 'method' parameter."),
-			Annotations: &mcp.ToolAnnotations{
-				Title:        t("TOOL_ORGANIZATION_REPOSITORY_RULESET_READ_USER_TITLE", "Read organization repository rulesets"),
-				ReadOnlyHint: true,
-			},
-			InputSchema: WithPagination(&jsonschema.Schema{
-				Type: "object",
-				Properties: map[string]*jsonschema.Schema{
-					"method": {
-						Type: "string",
-						Enum: []any{"get", "list"},
-						Description: "Operation to perform:\n" +
-							"- 'get': Get a specific repository ruleset by ID (requires 'ruleset_id').\n" +
-							"- 'list': List all repository rulesets for the organization.",
-					},
-					"org": {
-						Type:        "string",
-						Description: "Organization name",
-					},
-					"ruleset_id": {
-						Type:        "number",
-						Description: "Ruleset ID. Required for the 'get' method.",
-					},
-				},
-				Required: []string{"method", "org"},
-			}),
-		},
-		[]scopes.Scope{scopes.ReadOrg},
-		func(ctx context.Context, deps ToolDependencies, _ *mcp.CallToolRequest, args map[string]any) (*mcp.CallToolResult, any, error) {
-			method, err := RequiredParam[string](args, "method")
+// repositoryRulesetReadRepository handles repository_ruleset_read calls with level="repository".
+func repositoryRulesetReadRepository(ctx context.Context, client *github.Client, method string, args map[string]any) (*mcp.CallToolResult, any, error) {
+	owner, err := RequiredParam[string](args, "owner")
+	if err != nil {
+		return utils.NewToolResultError(err.Error()), nil, nil
+	}
+	repo, err := RequiredParam[string](args, "repo")
+	if err != nil {
+		return utils.NewToolResultError(err.Error()), nil, nil
+	}
+
+	switch method {
+	case "get":
+		rulesetID, err := RequiredBigInt(args, "ruleset_id")
+		if err != nil {
+			return utils.NewToolResultError(err.Error()), nil, nil
+		}
+		// GetRuleset always sends includes_parents; default to the
+		// GitHub API default of true when the caller omits it.
+		includesParents := true
+		if _, ok := args["includes_parents"]; ok {
+			includesParents, err = OptionalParam[bool](args, "includes_parents")
 			if err != nil {
 				return utils.NewToolResultError(err.Error()), nil, nil
 			}
-			org, err := RequiredParam[string](args, "org")
+		}
+		result, err := GetRepositoryRuleset(ctx, client, owner, repo, rulesetID, includesParents)
+		return result, nil, err
+	case "list":
+		pagination, err := OptionalPaginationParams(args)
+		if err != nil {
+			return utils.NewToolResultError(err.Error()), nil, nil
+		}
+		var includesParents *bool
+		if _, ok := args["includes_parents"]; ok {
+			v, err := OptionalParam[bool](args, "includes_parents")
 			if err != nil {
 				return utils.NewToolResultError(err.Error()), nil, nil
 			}
+			includesParents = &v
+		}
+		result, err := ListRepositoryRulesets(ctx, client, owner, repo, includesParents, pagination)
+		return result, nil, err
+	case "get_rules_for_branch":
+		branch, err := RequiredParam[string](args, "branch")
+		if err != nil {
+			return utils.NewToolResultError(err.Error()), nil, nil
+		}
+		pagination, err := OptionalPaginationParams(args)
+		if err != nil {
+			return utils.NewToolResultError(err.Error()), nil, nil
+		}
+		result, err := GetRepositoryRulesForBranch(ctx, client, owner, repo, branch, pagination)
+		return result, nil, err
+	case "list_rule_suites":
+		filters, err := ruleSuiteFiltersFromArgs(args)
+		if err != nil {
+			return utils.NewToolResultError(err.Error()), nil, nil
+		}
+		pagination, err := OptionalPaginationParams(args)
+		if err != nil {
+			return utils.NewToolResultError(err.Error()), nil, nil
+		}
+		result, err := ListRepositoryRuleSuites(ctx, client, owner, repo, filters, pagination)
+		return result, nil, err
+	case "get_rule_suite":
+		ruleSuiteID, err := RequiredBigInt(args, "rule_suite_id")
+		if err != nil {
+			return utils.NewToolResultError(err.Error()), nil, nil
+		}
+		result, err := GetRepositoryRuleSuite(ctx, client, owner, repo, ruleSuiteID)
+		return result, nil, err
+	default:
+		return utils.NewToolResultError(fmt.Sprintf("unknown method: %q", method)), nil, nil
+	}
+}
 
-			client, err := deps.GetClient(ctx)
-			if err != nil {
-				return nil, nil, fmt.Errorf("failed to get GitHub client: %w", err)
-			}
+// repositoryRulesetReadOrganization handles repository_ruleset_read calls with level="organization".
+func repositoryRulesetReadOrganization(ctx context.Context, client *github.Client, method string, args map[string]any) (*mcp.CallToolResult, any, error) {
+	org, err := RequiredParam[string](args, "org")
+	if err != nil {
+		return utils.NewToolResultError(err.Error()), nil, nil
+	}
 
-			switch strings.ToLower(method) {
-			case "get":
-				rulesetID, err := RequiredBigInt(args, "ruleset_id")
-				if err != nil {
-					return utils.NewToolResultError(err.Error()), nil, nil
-				}
-				result, err := GetOrganizationRepositoryRuleset(ctx, client, org, rulesetID)
-				return result, nil, err
-			case "list":
-				pagination, err := OptionalPaginationParams(args)
-				if err != nil {
-					return utils.NewToolResultError(err.Error()), nil, nil
-				}
-				result, err := ListOrganizationRepositoryRulesets(ctx, client, org, pagination)
-				return result, nil, err
-			default:
-				return utils.NewToolResultError(fmt.Sprintf("unknown method: %q", method)), nil, nil
-			}
-		},
-	)
+	switch method {
+	case "get":
+		rulesetID, err := RequiredBigInt(args, "ruleset_id")
+		if err != nil {
+			return utils.NewToolResultError(err.Error()), nil, nil
+		}
+		result, err := GetOrganizationRepositoryRuleset(ctx, client, org, rulesetID)
+		return result, nil, err
+	case "list":
+		pagination, err := OptionalPaginationParams(args)
+		if err != nil {
+			return utils.NewToolResultError(err.Error()), nil, nil
+		}
+		result, err := ListOrganizationRepositoryRulesets(ctx, client, org, pagination)
+		return result, nil, err
+	default:
+		return utils.NewToolResultError(fmt.Sprintf("method %q is not supported for level \"organization\"; supported methods: get, list", method)), nil, nil
+	}
+}
+
+// repositoryRulesetReadEnterprise handles repository_ruleset_read calls with level="enterprise".
+func repositoryRulesetReadEnterprise(ctx context.Context, client *github.Client, method string, args map[string]any) (*mcp.CallToolResult, any, error) {
+	enterprise, err := RequiredParam[string](args, "enterprise")
+	if err != nil {
+		return utils.NewToolResultError(err.Error()), nil, nil
+	}
+
+	switch method {
+	case "get":
+		rulesetID, err := RequiredBigInt(args, "ruleset_id")
+		if err != nil {
+			return utils.NewToolResultError(err.Error()), nil, nil
+		}
+		result, err := GetEnterpriseRepositoryRuleset(ctx, client, enterprise, rulesetID)
+		return result, nil, err
+	case "list":
+		pagination, err := OptionalPaginationParams(args)
+		if err != nil {
+			return utils.NewToolResultError(err.Error()), nil, nil
+		}
+		result, err := ListEnterpriseRepositoryRulesets(ctx, client, enterprise, pagination)
+		return result, nil, err
+	default:
+		return utils.NewToolResultError(fmt.Sprintf("method %q is not supported for level \"enterprise\"; supported methods: get, list", method)), nil, nil
+	}
 }
 
 // GetRepositoryRuleset gets a specific repository ruleset by ID.
@@ -424,17 +506,69 @@ func ListOrganizationRepositoryRulesets(ctx context.Context, client *github.Clie
 	return MarshalledTextResult(rulesets), nil
 }
 
-// CreateRepositoryRuleset creates a tool to create a new repository ruleset.
+// GetEnterpriseRepositoryRuleset gets a specific enterprise repository
+// ruleset by ID.
+func GetEnterpriseRepositoryRuleset(ctx context.Context, client *github.Client, enterprise string, rulesetID int64) (*mcp.CallToolResult, error) {
+	ruleset, resp, err := client.Enterprise.GetRepositoryRuleset(ctx, enterprise, rulesetID)
+	if err != nil {
+		return ghErrors.NewGitHubAPIErrorResponse(ctx, "failed to get enterprise repository ruleset", resp, err), nil
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	return MarshalledTextResult(ruleset), nil
+}
+
+// ListEnterpriseRepositoryRulesets lists all repository rulesets for an
+// enterprise. Listing enterprise rulesets is not supported by go-github, so
+// the request is issued directly.
+func ListEnterpriseRepositoryRulesets(ctx context.Context, client *github.Client, enterprise string, pagination PaginationParams) (*mcp.CallToolResult, error) {
+	apiURL := fmt.Sprintf("enterprises/%s/rulesets", enterprise)
+	query := url.Values{}
+	if pagination.Page > 0 {
+		query.Set("page", strconv.Itoa(pagination.Page))
+	}
+	if pagination.PerPage > 0 {
+		query.Set("per_page", strconv.Itoa(pagination.PerPage))
+	}
+	if len(query) > 0 {
+		apiURL += "?" + query.Encode()
+	}
+
+	req, err := client.NewRequest(ctx, http.MethodGet, apiURL, nil)
+	if err != nil {
+		return utils.NewToolResultErrorFromErr("failed to create request", err), nil
+	}
+
+	var rulesets any
+	resp, err := client.Do(req, &rulesets)
+	if err != nil {
+		return ghErrors.NewGitHubAPIErrorResponse(ctx, "failed to list enterprise repository rulesets", resp, err), nil
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	return MarshalledTextResult(rulesets), nil
+}
+
+// CreateRepositoryRuleset creates a tool to create a new repository ruleset
+// at the repository, organization, or enterprise level. The level is
+// selected with the "level" parameter.
 func CreateRepositoryRuleset(t translations.TranslationHelperFunc) inventory.ServerTool {
-	properties := rulesetWriteProperties([]any{"branch", "tag", "push"})
-	properties["owner"] = &jsonschema.Schema{Type: "string", Description: "Repository owner"}
-	properties["repo"] = &jsonschema.Schema{Type: "string", Description: "Repository name"}
+	properties := rulesetWriteProperties()
+	properties["level"] = &jsonschema.Schema{
+		Type:        "string",
+		Enum:        []any{"repository", "organization", "enterprise"},
+		Description: rulesetLevelDescription,
+	}
+	properties["owner"] = &jsonschema.Schema{Type: "string", Description: "Repository owner. Required when level is 'repository'."}
+	properties["repo"] = &jsonschema.Schema{Type: "string", Description: "Repository name. Required when level is 'repository'."}
+	properties["org"] = &jsonschema.Schema{Type: "string", Description: "Organization name. Required when level is 'organization'."}
+	properties["enterprise"] = &jsonschema.Schema{Type: "string", Description: "Enterprise slug. Required when level is 'enterprise'."}
 
 	return NewTool(
 		ToolsetMetadataGovernance,
 		mcp.Tool{
 			Name:        "create_repository_ruleset",
-			Description: t("TOOL_CREATE_REPOSITORY_RULESET_DESCRIPTION", "Create a new ruleset for a repository"),
+			Description: t("TOOL_CREATE_REPOSITORY_RULESET_DESCRIPTION", "Create a new ruleset at the repository, organization, or enterprise level"),
 			Annotations: &mcp.ToolAnnotations{
 				Title:        t("TOOL_CREATE_REPOSITORY_RULESET_USER_TITLE", "Create repository ruleset"),
 				ReadOnlyHint: false,
@@ -442,19 +576,16 @@ func CreateRepositoryRuleset(t translations.TranslationHelperFunc) inventory.Ser
 			InputSchema: &jsonschema.Schema{
 				Type:       "object",
 				Properties: properties,
-				Required:   []string{"owner", "repo", "name", "enforcement", "rules"},
+				Required:   []string{"level", "name", "enforcement", "rules"},
 			},
 		},
-		[]scopes.Scope{scopes.Repo},
+		rulesetWriteScopeAccess(),
 		func(ctx context.Context, deps ToolDependencies, _ *mcp.CallToolRequest, args map[string]any) (*mcp.CallToolResult, any, error) {
-			owner, err := RequiredParam[string](args, "owner")
+			level, err := RequiredParam[string](args, "level")
 			if err != nil {
 				return utils.NewToolResultError(err.Error()), nil, nil
 			}
-			repo, err := RequiredParam[string](args, "repo")
-			if err != nil {
-				return utils.NewToolResultError(err.Error()), nil, nil
-			}
+
 			ruleset, errResult := buildRepositoryRulesetFromArgs(args)
 			if errResult != nil {
 				return errResult, nil, nil
@@ -465,115 +596,55 @@ func CreateRepositoryRuleset(t translations.TranslationHelperFunc) inventory.Ser
 				return nil, nil, fmt.Errorf("failed to get GitHub client: %w", err)
 			}
 
-			created, resp, err := client.Repositories.CreateRuleset(ctx, owner, repo, ruleset)
-			if err != nil {
-				return ghErrors.NewGitHubAPIErrorResponse(ctx, "failed to create repository ruleset", resp, err), nil, nil
+			switch strings.ToLower(level) {
+			case "repository":
+				owner, err := RequiredParam[string](args, "owner")
+				if err != nil {
+					return utils.NewToolResultError(err.Error()), nil, nil
+				}
+				repo, err := RequiredParam[string](args, "repo")
+				if err != nil {
+					return utils.NewToolResultError(err.Error()), nil, nil
+				}
+				created, resp, err := client.Repositories.CreateRuleset(ctx, owner, repo, ruleset)
+				if err != nil {
+					return ghErrors.NewGitHubAPIErrorResponse(ctx, "failed to create repository ruleset", resp, err), nil, nil
+				}
+				defer func() { _ = resp.Body.Close() }()
+				return MarshalledTextResult(created), nil, nil
+			case "organization":
+				org, err := RequiredParam[string](args, "org")
+				if err != nil {
+					return utils.NewToolResultError(err.Error()), nil, nil
+				}
+				created, resp, err := client.Organizations.CreateRepositoryRuleset(ctx, org, ruleset)
+				if err != nil {
+					return ghErrors.NewGitHubAPIErrorResponse(ctx, "failed to create organization repository ruleset", resp, err), nil, nil
+				}
+				defer func() { _ = resp.Body.Close() }()
+				return MarshalledTextResult(created), nil, nil
+			case "enterprise":
+				enterprise, err := RequiredParam[string](args, "enterprise")
+				if err != nil {
+					return utils.NewToolResultError(err.Error()), nil, nil
+				}
+				created, resp, err := client.Enterprise.CreateRepositoryRuleset(ctx, enterprise, ruleset)
+				if err != nil {
+					return ghErrors.NewGitHubAPIErrorResponse(ctx, "failed to create enterprise repository ruleset", resp, err), nil, nil
+				}
+				defer func() { _ = resp.Body.Close() }()
+				return MarshalledTextResult(created), nil, nil
+			default:
+				return utils.NewToolResultError(fmt.Sprintf("unknown level: %q (expected 'repository', 'organization', or 'enterprise')", level)), nil, nil
 			}
-			defer func() { _ = resp.Body.Close() }()
-
-			return MarshalledTextResult(created), nil, nil
-		},
-	)
-}
-
-// CreateOrganizationRepositoryRuleset creates a tool to create a new organization repository ruleset.
-func CreateOrganizationRepositoryRuleset(t translations.TranslationHelperFunc) inventory.ServerTool {
-	properties := rulesetWriteProperties([]any{"branch", "tag", "push", "repository"})
-	properties["org"] = &jsonschema.Schema{Type: "string", Description: "Organization name"}
-
-	return NewTool(
-		ToolsetMetadataGovernance,
-		mcp.Tool{
-			Name:        "create_organization_repository_ruleset",
-			Description: t("TOOL_CREATE_ORGANIZATION_REPOSITORY_RULESET_DESCRIPTION", "Create a new repository ruleset for an organization"),
-			Annotations: &mcp.ToolAnnotations{
-				Title:        t("TOOL_CREATE_ORGANIZATION_REPOSITORY_RULESET_USER_TITLE", "Create organization repository ruleset"),
-				ReadOnlyHint: false,
-			},
-			InputSchema: &jsonschema.Schema{
-				Type:       "object",
-				Properties: properties,
-				Required:   []string{"org", "name", "enforcement", "rules"},
-			},
-		},
-		[]scopes.Scope{scopes.AdminOrg},
-		func(ctx context.Context, deps ToolDependencies, _ *mcp.CallToolRequest, args map[string]any) (*mcp.CallToolResult, any, error) {
-			org, err := RequiredParam[string](args, "org")
-			if err != nil {
-				return utils.NewToolResultError(err.Error()), nil, nil
-			}
-			ruleset, errResult := buildRepositoryRulesetFromArgs(args)
-			if errResult != nil {
-				return errResult, nil, nil
-			}
-
-			client, err := deps.GetClient(ctx)
-			if err != nil {
-				return nil, nil, fmt.Errorf("failed to get GitHub client: %w", err)
-			}
-
-			created, resp, err := client.Organizations.CreateRepositoryRuleset(ctx, org, ruleset)
-			if err != nil {
-				return ghErrors.NewGitHubAPIErrorResponse(ctx, "failed to create organization repository ruleset", resp, err), nil, nil
-			}
-			defer func() { _ = resp.Body.Close() }()
-
-			return MarshalledTextResult(created), nil, nil
-		},
-	)
-}
-
-// CreateEnterpriseRepositoryRuleset creates a tool to create a new enterprise repository ruleset.
-func CreateEnterpriseRepositoryRuleset(t translations.TranslationHelperFunc) inventory.ServerTool {
-	properties := rulesetWriteProperties([]any{"branch", "tag", "push", "repository"})
-	properties["enterprise"] = &jsonschema.Schema{Type: "string", Description: "Enterprise slug"}
-
-	return NewTool(
-		ToolsetMetadataGovernance,
-		mcp.Tool{
-			Name:        "create_enterprise_repository_ruleset",
-			Description: t("TOOL_CREATE_ENTERPRISE_REPOSITORY_RULESET_DESCRIPTION", "Create a new repository ruleset for an enterprise"),
-			Annotations: &mcp.ToolAnnotations{
-				Title:        t("TOOL_CREATE_ENTERPRISE_REPOSITORY_RULESET_USER_TITLE", "Create enterprise repository ruleset"),
-				ReadOnlyHint: false,
-			},
-			InputSchema: &jsonschema.Schema{
-				Type:       "object",
-				Properties: properties,
-				Required:   []string{"enterprise", "name", "enforcement", "rules"},
-			},
-		},
-		[]scopes.Scope{scopes.AdminEnterprise},
-		func(ctx context.Context, deps ToolDependencies, _ *mcp.CallToolRequest, args map[string]any) (*mcp.CallToolResult, any, error) {
-			enterprise, err := RequiredParam[string](args, "enterprise")
-			if err != nil {
-				return utils.NewToolResultError(err.Error()), nil, nil
-			}
-			ruleset, errResult := buildRepositoryRulesetFromArgs(args)
-			if errResult != nil {
-				return errResult, nil, nil
-			}
-
-			client, err := deps.GetClient(ctx)
-			if err != nil {
-				return nil, nil, fmt.Errorf("failed to get GitHub client: %w", err)
-			}
-
-			created, resp, err := client.Enterprise.CreateRepositoryRuleset(ctx, enterprise, ruleset)
-			if err != nil {
-				return ghErrors.NewGitHubAPIErrorResponse(ctx, "failed to create enterprise repository ruleset", resp, err), nil, nil
-			}
-			defer func() { _ = resp.Body.Close() }()
-
-			return MarshalledTextResult(created), nil, nil
 		},
 	)
 }
 
 // rulesetWriteProperties returns the shared input schema properties for the
-// ruleset creation tools. Callers pass the target values valid for the API
-// level and add the owner/repo, org, or enterprise identifier properties.
-func rulesetWriteProperties(targets []any) map[string]*jsonschema.Schema {
+// ruleset creation tool. Callers add the level-specific identifier
+// properties (owner/repo, org, or enterprise).
+func rulesetWriteProperties() map[string]*jsonschema.Schema {
 	return map[string]*jsonschema.Schema{
 		"name": {
 			Type:        "string",
@@ -586,8 +657,8 @@ func rulesetWriteProperties(targets []any) map[string]*jsonschema.Schema {
 		},
 		"target": {
 			Type:        "string",
-			Enum:        targets,
-			Description: "The target of the ruleset. Defaults to 'branch'",
+			Enum:        []any{"branch", "tag", "push", "repository"},
+			Description: "The target of the ruleset. Defaults to 'branch'. 'repository' is only valid for 'organization' and 'enterprise' level rulesets.",
 		},
 		"rules": {
 			Type:        "array",

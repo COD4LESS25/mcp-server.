@@ -271,10 +271,7 @@ func AllTools(t translations.TranslationHelperFunc, opts ...ToolOption) []invent
 
 		// Governance tools (rulesets)
 		RepositoryRulesetRead(t),
-		OrganizationRepositoryRulesetRead(t),
 		CreateRepositoryRuleset(t),
-		CreateOrganizationRepositoryRuleset(t),
-		CreateEnterpriseRepositoryRuleset(t),
 
 		// Pull request tools
 		PullRequestRead(t),

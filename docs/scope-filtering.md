@@ -63,6 +63,7 @@ Some scopes implicitly include others:
 
 - `repo` → includes `public_repo`, `security_events`
 - `admin:org` → includes `write:org` → includes `read:org`
+- `admin:enterprise` → includes `read:enterprise`
 - `project` → includes `read:project`
 
 This means if your token has `repo`, tools requiring `security_events` will also be available.

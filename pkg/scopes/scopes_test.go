@@ -17,6 +17,12 @@ func TestOAuthScopeCatalog(t *testing.T) {
 	assert.NotContains(t, defaults, string(Workflow))
 	assert.Contains(t, supported, string(Codespace))
 	assert.NotContains(t, defaults, string(Codespace))
+	assert.Contains(t, supported, string(AdminOrg))
+	assert.NotContains(t, defaults, string(AdminOrg))
+	assert.Contains(t, supported, string(ReadEnterprise))
+	assert.NotContains(t, defaults, string(ReadEnterprise))
+	assert.Contains(t, supported, string(AdminEnterprise))
+	assert.NotContains(t, defaults, string(AdminEnterprise))
 }
 
 func TestScopeChecks(t *testing.T) {
@@ -57,4 +63,5 @@ func TestScopeHierarchy(t *testing.T) {
 	assert.Contains(t, ScopeHierarchy[WritePackages], ReadPackages)
 	assert.Contains(t, ScopeHierarchy[User], ReadUser)
 	assert.Contains(t, ScopeHierarchy[User], UserEmail)
+	assert.Contains(t, ScopeHierarchy[AdminEnterprise], ReadEnterprise)
 }

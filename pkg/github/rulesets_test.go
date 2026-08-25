@@ -8,12 +8,13 @@ import (
 	"net/url"
 	"testing"
 
-	"github.com/google/go-github/v87/github"
+	"github.com/google/go-github/v89/github"
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/github/github-mcp-server/internal/toolsnaps"
+	"github.com/github/github-mcp-server/pkg/inventory"
 	"github.com/github/github-mcp-server/pkg/translations"
 )
 
@@ -27,9 +28,9 @@ func Test_RepositoryRulesetRead(t *testing.T) {
 
 	schema, ok := toolDef.Tool.InputSchema.(*jsonschema.Schema)
 	require.True(t, ok, "InputSchema should be *jsonschema.Schema")
-	assert.ElementsMatch(t, schema.Required, []string{"method", "owner", "repo"})
+	assert.ElementsMatch(t, schema.Required, []string{"level", "method"})
 
-	t.Run("get defaults includes_parents to true", func(t *testing.T) {
+	t.Run("repository level: get defaults includes_parents to true", func(t *testing.T) {
 		var capturedQuery url.Values
 		client := mustNewGHClient(t, MockHTTPClientWithHandlers(map[string]http.HandlerFunc{
 			"GET /repos/{owner}/{repo}/rulesets/{ruleset_id}": func(w http.ResponseWriter, r *http.Request) {
@@ -39,7 +40,7 @@ func Test_RepositoryRulesetRead(t *testing.T) {
 		}))
 		deps := BaseDeps{Client: client}
 		handler := toolDef.Handler(deps)
-		request := createMCPRequest(map[string]any{"method": "get", "owner": "owner", "repo": "repo", "ruleset_id": float64(42)})
+		request := createMCPRequest(map[string]any{"level": "repository", "method": "get", "owner": "owner", "repo": "repo", "ruleset_id": float64(42)})
 
 		result, err := handler(ContextWithDeps(context.Background(), deps), &request)
 		require.NoError(t, err)
@@ -51,7 +52,7 @@ func Test_RepositoryRulesetRead(t *testing.T) {
 		assert.Equal(t, "main protection", returned.Name)
 	})
 
-	t.Run("get forwards explicit includes_parents=false", func(t *testing.T) {
+	t.Run("repository level: get forwards explicit includes_parents=false", func(t *testing.T) {
 		var capturedQuery url.Values
 		client := mustNewGHClient(t, MockHTTPClientWithHandlers(map[string]http.HandlerFunc{
 			"GET /repos/{owner}/{repo}/rulesets/{ruleset_id}": func(w http.ResponseWriter, r *http.Request) {
@@ -61,7 +62,7 @@ func Test_RepositoryRulesetRead(t *testing.T) {
 		}))
 		deps := BaseDeps{Client: client}
 		handler := toolDef.Handler(deps)
-		request := createMCPRequest(map[string]any{"method": "get", "owner": "owner", "repo": "repo", "ruleset_id": float64(42), "includes_parents": false})
+		request := createMCPRequest(map[string]any{"level": "repository", "method": "get", "owner": "owner", "repo": "repo", "ruleset_id": float64(42), "includes_parents": false})
 
 		result, err := handler(ContextWithDeps(context.Background(), deps), &request)
 		require.NoError(t, err)
@@ -69,11 +70,11 @@ func Test_RepositoryRulesetRead(t *testing.T) {
 		assert.Equal(t, "false", capturedQuery.Get("includes_parents"))
 	})
 
-	t.Run("get requires ruleset_id", func(t *testing.T) {
+	t.Run("repository level: get requires ruleset_id", func(t *testing.T) {
 		client := mustNewGHClient(t, MockHTTPClientWithHandlers(map[string]http.HandlerFunc{}))
 		deps := BaseDeps{Client: client}
 		handler := toolDef.Handler(deps)
-		request := createMCPRequest(map[string]any{"method": "get", "owner": "owner", "repo": "repo"})
+		request := createMCPRequest(map[string]any{"level": "repository", "method": "get", "owner": "owner", "repo": "repo"})
 
 		result, err := handler(ContextWithDeps(context.Background(), deps), &request)
 		require.NoError(t, err)
@@ -81,7 +82,19 @@ func Test_RepositoryRulesetRead(t *testing.T) {
 		assert.Contains(t, getErrorResult(t, result).Text, "ruleset_id")
 	})
 
-	t.Run("list omits includes_parents when not provided", func(t *testing.T) {
+	t.Run("repository level: requires owner and repo", func(t *testing.T) {
+		client := mustNewGHClient(t, MockHTTPClientWithHandlers(map[string]http.HandlerFunc{}))
+		deps := BaseDeps{Client: client}
+		handler := toolDef.Handler(deps)
+		request := createMCPRequest(map[string]any{"level": "repository", "method": "list"})
+
+		result, err := handler(ContextWithDeps(context.Background(), deps), &request)
+		require.NoError(t, err)
+		require.True(t, result.IsError)
+		assert.Contains(t, getErrorResult(t, result).Text, "owner")
+	})
+
+	t.Run("repository level: list omits includes_parents when not provided", func(t *testing.T) {
 		var capturedQuery url.Values
 		client := mustNewGHClient(t, MockHTTPClientWithHandlers(map[string]http.HandlerFunc{
 			"GET /repos/{owner}/{repo}/rulesets": func(w http.ResponseWriter, r *http.Request) {
@@ -91,7 +104,7 @@ func Test_RepositoryRulesetRead(t *testing.T) {
 		}))
 		deps := BaseDeps{Client: client}
 		handler := toolDef.Handler(deps)
-		request := createMCPRequest(map[string]any{"method": "list", "owner": "owner", "repo": "repo", "perPage": float64(50)})
+		request := createMCPRequest(map[string]any{"level": "repository", "method": "list", "owner": "owner", "repo": "repo", "perPage": float64(50)})
 
 		result, err := handler(ContextWithDeps(context.Background(), deps), &request)
 		require.NoError(t, err)
@@ -105,7 +118,7 @@ func Test_RepositoryRulesetRead(t *testing.T) {
 		assert.Equal(t, "rs1", returned[0].Name)
 	})
 
-	t.Run("list forwards explicit includes_parents=false", func(t *testing.T) {
+	t.Run("repository level: list forwards explicit includes_parents=false", func(t *testing.T) {
 		var capturedQuery url.Values
 		client := mustNewGHClient(t, MockHTTPClientWithHandlers(map[string]http.HandlerFunc{
 			"GET /repos/{owner}/{repo}/rulesets": func(w http.ResponseWriter, r *http.Request) {
@@ -115,7 +128,7 @@ func Test_RepositoryRulesetRead(t *testing.T) {
 		}))
 		deps := BaseDeps{Client: client}
 		handler := toolDef.Handler(deps)
-		request := createMCPRequest(map[string]any{"method": "list", "owner": "owner", "repo": "repo", "includes_parents": false})
+		request := createMCPRequest(map[string]any{"level": "repository", "method": "list", "owner": "owner", "repo": "repo", "includes_parents": false})
 
 		result, err := handler(ContextWithDeps(context.Background(), deps), &request)
 		require.NoError(t, err)
@@ -123,13 +136,13 @@ func Test_RepositoryRulesetRead(t *testing.T) {
 		assert.Equal(t, "false", capturedQuery.Get("includes_parents"))
 	})
 
-	t.Run("get_rules_for_branch", func(t *testing.T) {
+	t.Run("repository level: get_rules_for_branch", func(t *testing.T) {
 		client := mustNewGHClient(t, MockHTTPClientWithHandlers(map[string]http.HandlerFunc{
 			"GET /repos/{owner}/{repo}/rules/branches/{branch}": mockResponse(t, http.StatusOK, []map[string]any{{"type": "creation"}}),
 		}))
 		deps := BaseDeps{Client: client}
 		handler := toolDef.Handler(deps)
-		request := createMCPRequest(map[string]any{"method": "get_rules_for_branch", "owner": "owner", "repo": "repo", "branch": "main"})
+		request := createMCPRequest(map[string]any{"level": "repository", "method": "get_rules_for_branch", "owner": "owner", "repo": "repo", "branch": "main"})
 
 		result, err := handler(ContextWithDeps(context.Background(), deps), &request)
 		require.NoError(t, err)
@@ -137,11 +150,11 @@ func Test_RepositoryRulesetRead(t *testing.T) {
 		assert.Contains(t, getTextResult(t, result).Text, "Creation")
 	})
 
-	t.Run("get_rules_for_branch requires branch", func(t *testing.T) {
+	t.Run("repository level: get_rules_for_branch requires branch", func(t *testing.T) {
 		client := mustNewGHClient(t, MockHTTPClientWithHandlers(map[string]http.HandlerFunc{}))
 		deps := BaseDeps{Client: client}
 		handler := toolDef.Handler(deps)
-		request := createMCPRequest(map[string]any{"method": "get_rules_for_branch", "owner": "owner", "repo": "repo"})
+		request := createMCPRequest(map[string]any{"level": "repository", "method": "get_rules_for_branch", "owner": "owner", "repo": "repo"})
 
 		result, err := handler(ContextWithDeps(context.Background(), deps), &request)
 		require.NoError(t, err)
@@ -149,7 +162,7 @@ func Test_RepositoryRulesetRead(t *testing.T) {
 		assert.Contains(t, getErrorResult(t, result).Text, "branch")
 	})
 
-	t.Run("list_rule_suites forwards filters", func(t *testing.T) {
+	t.Run("repository level: list_rule_suites forwards filters", func(t *testing.T) {
 		var capturedQuery url.Values
 		client := mustNewGHClient(t, MockHTTPClientWithHandlers(map[string]http.HandlerFunc{
 			"GET /repos/{owner}/{repo}/rulesets/rule-suites": func(w http.ResponseWriter, r *http.Request) {
@@ -160,6 +173,7 @@ func Test_RepositoryRulesetRead(t *testing.T) {
 		deps := BaseDeps{Client: client}
 		handler := toolDef.Handler(deps)
 		request := createMCPRequest(map[string]any{
+			"level":             "repository",
 			"method":            "list_rule_suites",
 			"owner":             "owner",
 			"repo":              "repo",
@@ -182,13 +196,13 @@ func Test_RepositoryRulesetRead(t *testing.T) {
 		assert.Equal(t, "25", capturedQuery.Get("per_page"))
 	})
 
-	t.Run("get_rule_suite", func(t *testing.T) {
+	t.Run("repository level: get_rule_suite", func(t *testing.T) {
 		client := mustNewGHClient(t, MockHTTPClientWithHandlers(map[string]http.HandlerFunc{
 			"GET /repos/{owner}/{repo}/rulesets/rule-suites/{rule_suite_id}": mockResponse(t, http.StatusOK, map[string]any{"id": 101, "result": "fail"}),
 		}))
 		deps := BaseDeps{Client: client}
 		handler := toolDef.Handler(deps)
-		request := createMCPRequest(map[string]any{"method": "get_rule_suite", "owner": "owner", "repo": "repo", "rule_suite_id": float64(101)})
+		request := createMCPRequest(map[string]any{"level": "repository", "method": "get_rule_suite", "owner": "owner", "repo": "repo", "rule_suite_id": float64(101)})
 
 		result, err := handler(ContextWithDeps(context.Background(), deps), &request)
 		require.NoError(t, err)
@@ -196,37 +210,25 @@ func Test_RepositoryRulesetRead(t *testing.T) {
 		assert.Contains(t, getTextResult(t, result).Text, "fail")
 	})
 
-	t.Run("unknown method", func(t *testing.T) {
+	t.Run("repository level: unknown method", func(t *testing.T) {
 		client := mustNewGHClient(t, MockHTTPClientWithHandlers(map[string]http.HandlerFunc{}))
 		deps := BaseDeps{Client: client}
 		handler := toolDef.Handler(deps)
-		request := createMCPRequest(map[string]any{"method": "frobnicate", "owner": "owner", "repo": "repo"})
+		request := createMCPRequest(map[string]any{"level": "repository", "method": "frobnicate", "owner": "owner", "repo": "repo"})
 
 		result, err := handler(ContextWithDeps(context.Background(), deps), &request)
 		require.NoError(t, err)
 		require.True(t, result.IsError)
 		assert.Contains(t, getErrorResult(t, result).Text, "unknown method")
 	})
-}
 
-func Test_OrganizationRepositoryRulesetRead(t *testing.T) {
-	toolDef := OrganizationRepositoryRulesetRead(translations.NullTranslationHelper)
-	require.NoError(t, toolsnaps.Test(toolDef.Tool.Name, toolDef.Tool))
-
-	assert.Equal(t, "organization_repository_ruleset_read", toolDef.Tool.Name)
-	assert.True(t, toolDef.Tool.Annotations.ReadOnlyHint)
-
-	schema, ok := toolDef.Tool.InputSchema.(*jsonschema.Schema)
-	require.True(t, ok)
-	assert.ElementsMatch(t, schema.Required, []string{"method", "org"})
-
-	t.Run("get", func(t *testing.T) {
+	t.Run("organization level: get", func(t *testing.T) {
 		client := mustNewGHClient(t, MockHTTPClientWithHandlers(map[string]http.HandlerFunc{
 			"GET /orgs/{org}/rulesets/{ruleset_id}": mockResponse(t, http.StatusOK, &github.RepositoryRuleset{Name: "org rs", Enforcement: "active"}),
 		}))
 		deps := BaseDeps{Client: client}
 		handler := toolDef.Handler(deps)
-		request := createMCPRequest(map[string]any{"method": "get", "org": "octo", "ruleset_id": float64(7)})
+		request := createMCPRequest(map[string]any{"level": "organization", "method": "get", "org": "octo", "ruleset_id": float64(7)})
 
 		result, err := handler(ContextWithDeps(context.Background(), deps), &request)
 		require.NoError(t, err)
@@ -237,11 +239,11 @@ func Test_OrganizationRepositoryRulesetRead(t *testing.T) {
 		assert.Equal(t, "org rs", returned.Name)
 	})
 
-	t.Run("get requires ruleset_id", func(t *testing.T) {
+	t.Run("organization level: get requires ruleset_id", func(t *testing.T) {
 		client := mustNewGHClient(t, MockHTTPClientWithHandlers(map[string]http.HandlerFunc{}))
 		deps := BaseDeps{Client: client}
 		handler := toolDef.Handler(deps)
-		request := createMCPRequest(map[string]any{"method": "get", "org": "octo"})
+		request := createMCPRequest(map[string]any{"level": "organization", "method": "get", "org": "octo"})
 
 		result, err := handler(ContextWithDeps(context.Background(), deps), &request)
 		require.NoError(t, err)
@@ -249,13 +251,25 @@ func Test_OrganizationRepositoryRulesetRead(t *testing.T) {
 		assert.Contains(t, getErrorResult(t, result).Text, "ruleset_id")
 	})
 
-	t.Run("list", func(t *testing.T) {
+	t.Run("organization level: requires org", func(t *testing.T) {
+		client := mustNewGHClient(t, MockHTTPClientWithHandlers(map[string]http.HandlerFunc{}))
+		deps := BaseDeps{Client: client}
+		handler := toolDef.Handler(deps)
+		request := createMCPRequest(map[string]any{"level": "organization", "method": "list"})
+
+		result, err := handler(ContextWithDeps(context.Background(), deps), &request)
+		require.NoError(t, err)
+		require.True(t, result.IsError)
+		assert.Contains(t, getErrorResult(t, result).Text, "org")
+	})
+
+	t.Run("organization level: list", func(t *testing.T) {
 		client := mustNewGHClient(t, MockHTTPClientWithHandlers(map[string]http.HandlerFunc{
 			"GET /orgs/{org}/rulesets": mockResponse(t, http.StatusOK, []*github.RepositoryRuleset{{Name: "org rs"}}),
 		}))
 		deps := BaseDeps{Client: client}
 		handler := toolDef.Handler(deps)
-		request := createMCPRequest(map[string]any{"method": "list", "org": "octo"})
+		request := createMCPRequest(map[string]any{"level": "organization", "method": "list", "org": "octo"})
 
 		result, err := handler(ContextWithDeps(context.Background(), deps), &request)
 		require.NoError(t, err)
@@ -267,16 +281,99 @@ func Test_OrganizationRepositoryRulesetRead(t *testing.T) {
 		assert.Equal(t, "org rs", returned[0].Name)
 	})
 
-	t.Run("unknown method", func(t *testing.T) {
+	t.Run("organization level: repository-only method defers to normal validation", func(t *testing.T) {
 		client := mustNewGHClient(t, MockHTTPClientWithHandlers(map[string]http.HandlerFunc{}))
 		deps := BaseDeps{Client: client}
 		handler := toolDef.Handler(deps)
-		request := createMCPRequest(map[string]any{"method": "frobnicate", "org": "octo"})
+		request := createMCPRequest(map[string]any{"level": "organization", "method": "get_rules_for_branch", "org": "octo"})
 
 		result, err := handler(ContextWithDeps(context.Background(), deps), &request)
 		require.NoError(t, err)
 		require.True(t, result.IsError)
-		assert.Contains(t, getErrorResult(t, result).Text, "unknown method")
+		assert.Contains(t, getErrorResult(t, result).Text, "not supported for level \"organization\"")
+	})
+
+	t.Run("organization level: unknown method", func(t *testing.T) {
+		client := mustNewGHClient(t, MockHTTPClientWithHandlers(map[string]http.HandlerFunc{}))
+		deps := BaseDeps{Client: client}
+		handler := toolDef.Handler(deps)
+		request := createMCPRequest(map[string]any{"level": "organization", "method": "frobnicate", "org": "octo"})
+
+		result, err := handler(ContextWithDeps(context.Background(), deps), &request)
+		require.NoError(t, err)
+		require.True(t, result.IsError)
+		assert.Contains(t, getErrorResult(t, result).Text, "not supported for level")
+	})
+
+	t.Run("enterprise level: get", func(t *testing.T) {
+		client := mustNewGHClient(t, MockHTTPClientWithHandlers(map[string]http.HandlerFunc{
+			"GET /enterprises/{enterprise}/rulesets/{ruleset_id}": mockResponse(t, http.StatusOK, &github.RepositoryRuleset{Name: "enterprise rs", Enforcement: "active"}),
+		}))
+		deps := BaseDeps{Client: client}
+		handler := toolDef.Handler(deps)
+		request := createMCPRequest(map[string]any{"level": "enterprise", "method": "get", "enterprise": "acme", "ruleset_id": float64(9)})
+
+		result, err := handler(ContextWithDeps(context.Background(), deps), &request)
+		require.NoError(t, err)
+		require.False(t, result.IsError)
+
+		var returned github.RepositoryRuleset
+		require.NoError(t, json.Unmarshal([]byte(getTextResult(t, result).Text), &returned))
+		assert.Equal(t, "enterprise rs", returned.Name)
+	})
+
+	t.Run("enterprise level: requires enterprise", func(t *testing.T) {
+		client := mustNewGHClient(t, MockHTTPClientWithHandlers(map[string]http.HandlerFunc{}))
+		deps := BaseDeps{Client: client}
+		handler := toolDef.Handler(deps)
+		request := createMCPRequest(map[string]any{"level": "enterprise", "method": "list"})
+
+		result, err := handler(ContextWithDeps(context.Background(), deps), &request)
+		require.NoError(t, err)
+		require.True(t, result.IsError)
+		assert.Contains(t, getErrorResult(t, result).Text, "enterprise")
+	})
+
+	t.Run("enterprise level: list", func(t *testing.T) {
+		client := mustNewGHClient(t, MockHTTPClientWithHandlers(map[string]http.HandlerFunc{
+			"GET /enterprises/{enterprise}/rulesets": mockResponse(t, http.StatusOK, []*github.RepositoryRuleset{{Name: "enterprise rs"}}),
+		}))
+		deps := BaseDeps{Client: client}
+		handler := toolDef.Handler(deps)
+		request := createMCPRequest(map[string]any{"level": "enterprise", "method": "list", "enterprise": "acme"})
+
+		result, err := handler(ContextWithDeps(context.Background(), deps), &request)
+		require.NoError(t, err)
+		require.False(t, result.IsError)
+
+		var returned []*github.RepositoryRuleset
+		require.NoError(t, json.Unmarshal([]byte(getTextResult(t, result).Text), &returned))
+		require.Len(t, returned, 1)
+		assert.Equal(t, "enterprise rs", returned[0].Name)
+	})
+
+	t.Run("enterprise level: repository-only method defers to normal validation", func(t *testing.T) {
+		client := mustNewGHClient(t, MockHTTPClientWithHandlers(map[string]http.HandlerFunc{}))
+		deps := BaseDeps{Client: client}
+		handler := toolDef.Handler(deps)
+		request := createMCPRequest(map[string]any{"level": "enterprise", "method": "list_rule_suites", "enterprise": "acme"})
+
+		result, err := handler(ContextWithDeps(context.Background(), deps), &request)
+		require.NoError(t, err)
+		require.True(t, result.IsError)
+		assert.Contains(t, getErrorResult(t, result).Text, "not supported for level \"enterprise\"")
+	})
+
+	t.Run("unknown level defers to normal validation", func(t *testing.T) {
+		client := mustNewGHClient(t, MockHTTPClientWithHandlers(map[string]http.HandlerFunc{}))
+		deps := BaseDeps{Client: client}
+		handler := toolDef.Handler(deps)
+		request := createMCPRequest(map[string]any{"level": "planet", "method": "list"})
+
+		result, err := handler(ContextWithDeps(context.Background(), deps), &request)
+		require.NoError(t, err)
+		require.True(t, result.IsError)
+		assert.Contains(t, getErrorResult(t, result).Text, "unknown level")
 	})
 }
 
@@ -289,198 +386,368 @@ func Test_CreateRepositoryRuleset(t *testing.T) {
 
 	schema, ok := toolDef.Tool.InputSchema.(*jsonschema.Schema)
 	require.True(t, ok)
-	assert.ElementsMatch(t, schema.Required, []string{"owner", "repo", "name", "enforcement", "rules"})
+	assert.ElementsMatch(t, schema.Required, []string{"level", "name", "enforcement", "rules"})
 
-	var capturedBody github.RepositoryRuleset
-	var capturedRaw []byte
-	client := mustNewGHClient(t, MockHTTPClientWithHandlers(map[string]http.HandlerFunc{
-		"POST /repos/{owner}/{repo}/rulesets": func(w http.ResponseWriter, r *http.Request) {
-			body, _ := io.ReadAll(r.Body)
-			capturedRaw = body
-			_ = json.Unmarshal(body, &capturedBody)
-			w.WriteHeader(http.StatusCreated)
-			_, _ = w.Write(body)
-		},
-	}))
-	deps := BaseDeps{Client: client}
-	handler := toolDef.Handler(deps)
-	request := createMCPRequest(map[string]any{
-		"owner":       "owner",
-		"repo":        "repo",
-		"name":        "main protection",
-		"enforcement": "active",
-		"target":      "branch",
-		"rules": []any{
-			map[string]any{"type": "creation"},
-			map[string]any{"type": "deletion"},
-			map[string]any{
-				"type": "pull_request",
-				"parameters": map[string]any{
-					"required_approving_review_count": float64(2),
+	t.Run("repository level", func(t *testing.T) {
+		var capturedBody github.RepositoryRuleset
+		var capturedRaw []byte
+		client := mustNewGHClient(t, MockHTTPClientWithHandlers(map[string]http.HandlerFunc{
+			"POST /repos/{owner}/{repo}/rulesets": func(w http.ResponseWriter, r *http.Request) {
+				body, _ := io.ReadAll(r.Body)
+				capturedRaw = body
+				_ = json.Unmarshal(body, &capturedBody)
+				w.WriteHeader(http.StatusCreated)
+				_, _ = w.Write(body)
+			},
+		}))
+		deps := BaseDeps{Client: client}
+		handler := toolDef.Handler(deps)
+		request := createMCPRequest(map[string]any{
+			"level":       "repository",
+			"owner":       "owner",
+			"repo":        "repo",
+			"name":        "main protection",
+			"enforcement": "active",
+			"target":      "branch",
+			"rules": []any{
+				map[string]any{"type": "creation"},
+				map[string]any{"type": "deletion"},
+				map[string]any{
+					"type": "pull_request",
+					"parameters": map[string]any{
+						"required_approving_review_count": float64(2),
+					},
 				},
 			},
-		},
-		"conditions": map[string]any{
-			"ref_name": map[string]any{
-				"include": []any{"refs/heads/main"},
-				"exclude": []any{},
+			"conditions": map[string]any{
+				"ref_name": map[string]any{
+					"include": []any{"refs/heads/main"},
+					"exclude": []any{},
+				},
 			},
-		},
-	})
+		})
 
-	result, err := handler(ContextWithDeps(context.Background(), deps), &request)
-	require.NoError(t, err)
-	require.False(t, result.IsError)
+		result, err := handler(ContextWithDeps(context.Background(), deps), &request)
+		require.NoError(t, err)
+		require.False(t, result.IsError)
 
-	assert.Equal(t, "main protection", capturedBody.Name)
-	assert.Equal(t, github.RulesetEnforcement("active"), capturedBody.Enforcement)
-	require.NotNil(t, capturedBody.Rules)
+		assert.Equal(t, "main protection", capturedBody.Name)
+		assert.Equal(t, github.RulesetEnforcement("active"), capturedBody.Enforcement)
+		require.NotNil(t, capturedBody.Rules)
 
-	// Verify the outbound body preserves all requested rules and the pull_request
-	// parameters, rather than silently dropping them in the JSON round-trip.
-	var outbound struct {
-		Rules []struct {
-			Type       string         `json:"type"`
-			Parameters map[string]any `json:"parameters"`
-		} `json:"rules"`
-		Conditions struct {
-			RefName struct {
-				Include []string `json:"include"`
-			} `json:"ref_name"`
-		} `json:"conditions"`
-	}
-	require.NoError(t, json.Unmarshal(capturedRaw, &outbound))
-
-	sentTypes := make([]string, 0, len(outbound.Rules))
-	var pullRequestParams map[string]any
-	for _, rule := range outbound.Rules {
-		sentTypes = append(sentTypes, rule.Type)
-		if rule.Type == "pull_request" {
-			pullRequestParams = rule.Parameters
+		// Verify the outbound body preserves all requested rules and the pull_request
+		// parameters, rather than silently dropping them in the JSON round-trip.
+		var outbound struct {
+			Rules []struct {
+				Type       string         `json:"type"`
+				Parameters map[string]any `json:"parameters"`
+			} `json:"rules"`
+			Conditions struct {
+				RefName struct {
+					Include []string `json:"include"`
+				} `json:"ref_name"`
+			} `json:"conditions"`
 		}
+		require.NoError(t, json.Unmarshal(capturedRaw, &outbound))
+
+		sentTypes := make([]string, 0, len(outbound.Rules))
+		var pullRequestParams map[string]any
+		for _, rule := range outbound.Rules {
+			sentTypes = append(sentTypes, rule.Type)
+			if rule.Type == "pull_request" {
+				pullRequestParams = rule.Parameters
+			}
+		}
+		assert.ElementsMatch(t, []string{"creation", "deletion", "pull_request"}, sentTypes)
+		require.NotNil(t, pullRequestParams)
+		assert.EqualValues(t, 2, pullRequestParams["required_approving_review_count"])
+		assert.Equal(t, []string{"refs/heads/main"}, outbound.Conditions.RefName.Include)
+	})
+
+	t.Run("repository level requires owner and repo", func(t *testing.T) {
+		client := mustNewGHClient(t, MockHTTPClientWithHandlers(map[string]http.HandlerFunc{}))
+		deps := BaseDeps{Client: client}
+		handler := toolDef.Handler(deps)
+		request := createMCPRequest(map[string]any{
+			"level":       "repository",
+			"name":        "x",
+			"enforcement": "active",
+			"rules":       []any{map[string]any{"type": "creation"}},
+		})
+
+		result, err := handler(ContextWithDeps(context.Background(), deps), &request)
+		require.NoError(t, err)
+		require.True(t, result.IsError)
+		assert.Contains(t, getErrorResult(t, result).Text, "owner")
+	})
+
+	t.Run("unsupported rule type", func(t *testing.T) {
+		called := false
+		client := mustNewGHClient(t, MockHTTPClientWithHandlers(map[string]http.HandlerFunc{
+			"POST /repos/{owner}/{repo}/rulesets": func(w http.ResponseWriter, _ *http.Request) {
+				called = true
+				w.WriteHeader(http.StatusCreated)
+			},
+		}))
+		deps := BaseDeps{Client: client}
+		handler := toolDef.Handler(deps)
+		request := createMCPRequest(map[string]any{
+			"level":       "repository",
+			"owner":       "owner",
+			"repo":        "repo",
+			"name":        "x",
+			"enforcement": "active",
+			"rules": []any{
+				map[string]any{"type": "creation"},
+				map[string]any{"type": "totally_made_up_rule"},
+			},
+		})
+
+		result, err := handler(ContextWithDeps(context.Background(), deps), &request)
+		require.NoError(t, err)
+		require.True(t, result.IsError)
+		assert.Contains(t, getErrorResult(t, result).Text, "totally_made_up_rule")
+		assert.False(t, called, "request must not be sent when a rule type is unsupported")
+	})
+
+	t.Run("invalid rules", func(t *testing.T) {
+		client := mustNewGHClient(t, MockHTTPClientWithHandlers(map[string]http.HandlerFunc{}))
+		deps := BaseDeps{Client: client}
+		handler := toolDef.Handler(deps)
+		request := createMCPRequest(map[string]any{
+			"level":       "repository",
+			"owner":       "owner",
+			"repo":        "repo",
+			"name":        "x",
+			"enforcement": "active",
+			"rules":       "not-an-array",
+		})
+
+		result, err := handler(ContextWithDeps(context.Background(), deps), &request)
+		require.NoError(t, err)
+		require.True(t, result.IsError)
+		assert.Contains(t, getErrorResult(t, result).Text, "rules parameter must be an array")
+	})
+
+	t.Run("organization level", func(t *testing.T) {
+		client := mustNewGHClient(t, MockHTTPClientWithHandlers(map[string]http.HandlerFunc{
+			"POST /orgs/{org}/rulesets": func(w http.ResponseWriter, r *http.Request) {
+				body, _ := io.ReadAll(r.Body)
+				w.WriteHeader(http.StatusCreated)
+				_, _ = w.Write(body)
+			},
+		}))
+		deps := BaseDeps{Client: client}
+		handler := toolDef.Handler(deps)
+		request := createMCPRequest(map[string]any{
+			"level":       "organization",
+			"org":         "octo",
+			"name":        "org protection",
+			"enforcement": "active",
+			"rules":       []any{map[string]any{"type": "creation"}},
+		})
+
+		result, err := handler(ContextWithDeps(context.Background(), deps), &request)
+		require.NoError(t, err)
+		require.False(t, result.IsError)
+
+		var returned github.RepositoryRuleset
+		require.NoError(t, json.Unmarshal([]byte(getTextResult(t, result).Text), &returned))
+		assert.Equal(t, "org protection", returned.Name)
+	})
+
+	t.Run("organization level requires org", func(t *testing.T) {
+		client := mustNewGHClient(t, MockHTTPClientWithHandlers(map[string]http.HandlerFunc{}))
+		deps := BaseDeps{Client: client}
+		handler := toolDef.Handler(deps)
+		request := createMCPRequest(map[string]any{
+			"level":       "organization",
+			"name":        "org protection",
+			"enforcement": "active",
+			"rules":       []any{map[string]any{"type": "creation"}},
+		})
+
+		result, err := handler(ContextWithDeps(context.Background(), deps), &request)
+		require.NoError(t, err)
+		require.True(t, result.IsError)
+		assert.Contains(t, getErrorResult(t, result).Text, "org")
+	})
+
+	t.Run("enterprise level", func(t *testing.T) {
+		client := mustNewGHClient(t, MockHTTPClientWithHandlers(map[string]http.HandlerFunc{
+			"POST /enterprises/{enterprise}/rulesets": func(w http.ResponseWriter, r *http.Request) {
+				body, _ := io.ReadAll(r.Body)
+				w.WriteHeader(http.StatusCreated)
+				_, _ = w.Write(body)
+			},
+		}))
+		deps := BaseDeps{Client: client}
+		handler := toolDef.Handler(deps)
+		request := createMCPRequest(map[string]any{
+			"level":       "enterprise",
+			"enterprise":  "acme",
+			"name":        "enterprise protection",
+			"enforcement": "active",
+			"rules":       []any{map[string]any{"type": "creation"}},
+		})
+
+		result, err := handler(ContextWithDeps(context.Background(), deps), &request)
+		require.NoError(t, err)
+		require.False(t, result.IsError)
+
+		var returned github.RepositoryRuleset
+		require.NoError(t, json.Unmarshal([]byte(getTextResult(t, result).Text), &returned))
+		assert.Equal(t, "enterprise protection", returned.Name)
+	})
+
+	t.Run("enterprise level requires enterprise", func(t *testing.T) {
+		client := mustNewGHClient(t, MockHTTPClientWithHandlers(map[string]http.HandlerFunc{}))
+		deps := BaseDeps{Client: client}
+		handler := toolDef.Handler(deps)
+		request := createMCPRequest(map[string]any{
+			"level":       "enterprise",
+			"name":        "enterprise protection",
+			"enforcement": "active",
+			"rules":       []any{map[string]any{"type": "creation"}},
+		})
+
+		result, err := handler(ContextWithDeps(context.Background(), deps), &request)
+		require.NoError(t, err)
+		require.True(t, result.IsError)
+		assert.Contains(t, getErrorResult(t, result).Text, "enterprise")
+	})
+
+	t.Run("unknown level", func(t *testing.T) {
+		client := mustNewGHClient(t, MockHTTPClientWithHandlers(map[string]http.HandlerFunc{}))
+		deps := BaseDeps{Client: client}
+		handler := toolDef.Handler(deps)
+		request := createMCPRequest(map[string]any{
+			"level":       "planet",
+			"name":        "x",
+			"enforcement": "active",
+			"rules":       []any{map[string]any{"type": "creation"}},
+		})
+
+		result, err := handler(ContextWithDeps(context.Background(), deps), &request)
+		require.NoError(t, err)
+		require.True(t, result.IsError)
+		assert.Contains(t, getErrorResult(t, result).Text, "unknown level")
+	})
+}
+
+// Test_RulesetScopeChallenges verifies that the ruleset read and write tools
+// challenge for the exact scope implied by the "level" argument, and defer to
+// normal handler validation (no challenge) when "level" is missing or not a
+// string.
+func Test_RulesetScopeChallenges(t *testing.T) {
+	tests := []struct {
+		name       string
+		tool       inventory.ServerTool
+		arguments  map[string]any
+		allowed    []string
+		disallowed []string
+	}{
+		{
+			name:       "read repository level",
+			tool:       RepositoryRulesetRead(translations.NullTranslationHelper),
+			arguments:  map[string]any{"level": "repository", "method": "get"},
+			allowed:    []string{"repo"},
+			disallowed: []string{"read:org"},
+		},
+		{
+			name:       "read organization level",
+			tool:       RepositoryRulesetRead(translations.NullTranslationHelper),
+			arguments:  map[string]any{"level": "organization", "method": "list"},
+			allowed:    []string{"read:org"},
+			disallowed: []string{"repo"},
+		},
+		{
+			name:       "read enterprise level",
+			tool:       RepositoryRulesetRead(translations.NullTranslationHelper),
+			arguments:  map[string]any{"level": "enterprise", "method": "get"},
+			allowed:    []string{"read:enterprise"},
+			disallowed: []string{"repo", "read:org"},
+		},
+		{
+			name:       "read missing level defers to validation",
+			tool:       RepositoryRulesetRead(translations.NullTranslationHelper),
+			arguments:  map[string]any{"method": "get"},
+			allowed:    nil,
+			disallowed: nil,
+		},
+		{
+			name:       "read unknown level defers to validation",
+			tool:       RepositoryRulesetRead(translations.NullTranslationHelper),
+			arguments:  map[string]any{"level": "planet", "method": "get"},
+			allowed:    nil,
+			disallowed: nil,
+		},
+		{
+			name:       "write repository level",
+			tool:       CreateRepositoryRuleset(translations.NullTranslationHelper),
+			arguments:  map[string]any{"level": "repository"},
+			allowed:    []string{"repo"},
+			disallowed: []string{"admin:org"},
+		},
+		{
+			name:       "write organization level",
+			tool:       CreateRepositoryRuleset(translations.NullTranslationHelper),
+			arguments:  map[string]any{"level": "organization"},
+			allowed:    []string{"admin:org"},
+			disallowed: []string{"repo"},
+		},
+		{
+			name:       "write enterprise level",
+			tool:       CreateRepositoryRuleset(translations.NullTranslationHelper),
+			arguments:  map[string]any{"level": "enterprise"},
+			allowed:    []string{"admin:enterprise"},
+			disallowed: []string{"repo", "admin:org"},
+		},
+		{
+			name:       "write missing level defers to validation",
+			tool:       CreateRepositoryRuleset(translations.NullTranslationHelper),
+			arguments:  map[string]any{},
+			allowed:    nil,
+			disallowed: nil,
+		},
+		{
+			name:       "write malformed level defers to validation",
+			tool:       CreateRepositoryRuleset(translations.NullTranslationHelper),
+			arguments:  map[string]any{"level": 123},
+			allowed:    nil,
+			disallowed: nil,
+		},
 	}
-	assert.ElementsMatch(t, []string{"creation", "deletion", "pull_request"}, sentTypes)
-	require.NotNil(t, pullRequestParams)
-	assert.EqualValues(t, 2, pullRequestParams["required_approving_review_count"])
-	assert.Equal(t, []string{"refs/heads/main"}, outbound.Conditions.RefName.Include)
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.NotNil(t, tt.tool.ScopeAccess.Challenge)
+			assert.True(t, tt.tool.ScopeAccess.Dynamic)
+			assert.True(t, tt.tool.ScopeAccess.Visible(nil))
+			assert.Empty(t, tt.tool.ScopeAccess.Challenge(tt.arguments, tt.allowed))
+			if tt.disallowed == nil {
+				assert.Empty(t, tt.tool.ScopeAccess.Challenge(tt.arguments, nil))
+			} else {
+				assert.NotEmpty(t, tt.tool.ScopeAccess.Challenge(tt.arguments, tt.disallowed))
+			}
+		})
+	}
 }
 
-func Test_CreateRepositoryRuleset_UnsupportedRuleType(t *testing.T) {
-	toolDef := CreateRepositoryRuleset(translations.NullTranslationHelper)
-	called := false
-	client := mustNewGHClient(t, MockHTTPClientWithHandlers(map[string]http.HandlerFunc{
-		"POST /repos/{owner}/{repo}/rulesets": func(w http.ResponseWriter, _ *http.Request) {
-			called = true
-			w.WriteHeader(http.StatusCreated)
-		},
-	}))
-	deps := BaseDeps{Client: client}
-	handler := toolDef.Handler(deps)
-	request := createMCPRequest(map[string]any{
-		"owner":       "owner",
-		"repo":        "repo",
-		"name":        "x",
-		"enforcement": "active",
-		"rules": []any{
-			map[string]any{"type": "creation"},
-			map[string]any{"type": "totally_made_up_rule"},
-		},
-	})
+func Test_RulesetScopeMetadataIsExhaustive(t *testing.T) {
+	tests := []struct {
+		tool      inventory.ServerTool
+		maxScopes []string
+	}{
+		{tool: RepositoryRulesetRead(translations.NullTranslationHelper), maxScopes: []string{"repo", "read:org", "read:enterprise"}},
+		{tool: CreateRepositoryRuleset(translations.NullTranslationHelper), maxScopes: []string{"repo", "admin:org", "admin:enterprise"}},
+	}
 
-	result, err := handler(ContextWithDeps(context.Background(), deps), &request)
-	require.NoError(t, err)
-	require.True(t, result.IsError)
-	assert.Contains(t, getErrorResult(t, result).Text, "totally_made_up_rule")
-	assert.False(t, called, "request must not be sent when a rule type is unsupported")
-}
-
-func Test_CreateRepositoryRuleset_InvalidRules(t *testing.T) {
-	toolDef := CreateRepositoryRuleset(translations.NullTranslationHelper)
-	client := mustNewGHClient(t, MockHTTPClientWithHandlers(map[string]http.HandlerFunc{}))
-	deps := BaseDeps{Client: client}
-	handler := toolDef.Handler(deps)
-	request := createMCPRequest(map[string]any{
-		"owner":       "owner",
-		"repo":        "repo",
-		"name":        "x",
-		"enforcement": "active",
-		"rules":       "not-an-array",
-	})
-
-	result, err := handler(ContextWithDeps(context.Background(), deps), &request)
-	require.NoError(t, err)
-	require.True(t, result.IsError)
-	assert.Contains(t, getErrorResult(t, result).Text, "rules parameter must be an array")
-}
-
-func Test_CreateOrganizationRepositoryRuleset(t *testing.T) {
-	toolDef := CreateOrganizationRepositoryRuleset(translations.NullTranslationHelper)
-	require.NoError(t, toolsnaps.Test(toolDef.Tool.Name, toolDef.Tool))
-
-	assert.Equal(t, "create_organization_repository_ruleset", toolDef.Tool.Name)
-	assert.False(t, toolDef.Tool.Annotations.ReadOnlyHint)
-
-	schema, ok := toolDef.Tool.InputSchema.(*jsonschema.Schema)
-	require.True(t, ok)
-	assert.ElementsMatch(t, schema.Required, []string{"org", "name", "enforcement", "rules"})
-
-	client := mustNewGHClient(t, MockHTTPClientWithHandlers(map[string]http.HandlerFunc{
-		"POST /orgs/{org}/rulesets": func(w http.ResponseWriter, r *http.Request) {
-			body, _ := io.ReadAll(r.Body)
-			w.WriteHeader(http.StatusCreated)
-			_, _ = w.Write(body)
-		},
-	}))
-	deps := BaseDeps{Client: client}
-	handler := toolDef.Handler(deps)
-	request := createMCPRequest(map[string]any{
-		"org":         "octo",
-		"name":        "org protection",
-		"enforcement": "active",
-		"rules":       []any{map[string]any{"type": "creation"}},
-	})
-
-	result, err := handler(ContextWithDeps(context.Background(), deps), &request)
-	require.NoError(t, err)
-	require.False(t, result.IsError)
-
-	var returned github.RepositoryRuleset
-	require.NoError(t, json.Unmarshal([]byte(getTextResult(t, result).Text), &returned))
-	assert.Equal(t, "org protection", returned.Name)
-}
-
-func Test_CreateEnterpriseRepositoryRuleset(t *testing.T) {
-	toolDef := CreateEnterpriseRepositoryRuleset(translations.NullTranslationHelper)
-	require.NoError(t, toolsnaps.Test(toolDef.Tool.Name, toolDef.Tool))
-
-	assert.Equal(t, "create_enterprise_repository_ruleset", toolDef.Tool.Name)
-	assert.False(t, toolDef.Tool.Annotations.ReadOnlyHint)
-
-	schema, ok := toolDef.Tool.InputSchema.(*jsonschema.Schema)
-	require.True(t, ok)
-	assert.ElementsMatch(t, schema.Required, []string{"enterprise", "name", "enforcement", "rules"})
-
-	client := mustNewGHClient(t, MockHTTPClientWithHandlers(map[string]http.HandlerFunc{
-		"POST /enterprises/{enterprise}/rulesets": func(w http.ResponseWriter, r *http.Request) {
-			body, _ := io.ReadAll(r.Body)
-			w.WriteHeader(http.StatusCreated)
-			_, _ = w.Write(body)
-		},
-	}))
-	deps := BaseDeps{Client: client}
-	handler := toolDef.Handler(deps)
-	request := createMCPRequest(map[string]any{
-		"enterprise":  "acme",
-		"name":        "enterprise protection",
-		"enforcement": "active",
-		"rules":       []any{map[string]any{"type": "creation"}},
-	})
-
-	result, err := handler(ContextWithDeps(context.Background(), deps), &request)
-	require.NoError(t, err)
-	require.False(t, result.IsError)
-
-	var returned github.RepositoryRuleset
-	require.NoError(t, json.Unmarshal([]byte(getTextResult(t, result).Text), &returned))
-	assert.Equal(t, "enterprise protection", returned.Name)
+	for _, tt := range tests {
+		t.Run(tt.tool.Tool.Name, func(t *testing.T) {
+			assert.True(t, tt.tool.ScopeAccess.Dynamic)
+			assert.Equal(t, tt.maxScopes, tt.tool.ScopeAccess.Scopes)
+			assert.NotNil(t, tt.tool.ScopeAccess.Challenge)
+		})
+	}
 }
