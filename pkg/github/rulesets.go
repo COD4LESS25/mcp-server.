@@ -189,7 +189,7 @@ func RepositoryRulesetRead(t translations.TranslationHelperFunc) inventory.Serve
 				return nil, nil, fmt.Errorf("failed to get GitHub client: %w", err)
 			}
 
-			switch strings.ToLower(level) {
+			switch level {
 			case "repository":
 				return repositoryRulesetReadRepository(ctx, client, strings.ToLower(method), args)
 			case "organization":
@@ -337,10 +337,12 @@ func repositoryRulesetReadEnterprise(ctx context.Context, client *github.Client,
 // GetRepositoryRuleset gets a specific repository ruleset by ID.
 func GetRepositoryRuleset(ctx context.Context, client *github.Client, owner, repo string, rulesetID int64, includesParents bool) (*mcp.CallToolResult, error) {
 	ruleset, resp, err := client.Repositories.GetRuleset(ctx, owner, repo, rulesetID, includesParents)
+	if resp != nil {
+		defer func() { _ = resp.Body.Close() }()
+	}
 	if err != nil {
 		return ghErrors.NewGitHubAPIErrorResponse(ctx, "failed to get repository ruleset", resp, err), nil
 	}
-	defer func() { _ = resp.Body.Close() }()
 
 	return MarshalledTextResult(ruleset), nil
 }
@@ -357,10 +359,12 @@ func ListRepositoryRulesets(ctx context.Context, client *github.Client, owner, r
 	}
 
 	rulesets, resp, err := client.Repositories.GetAllRulesets(ctx, owner, repo, opts)
+	if resp != nil {
+		defer func() { _ = resp.Body.Close() }()
+	}
 	if err != nil {
 		return ghErrors.NewGitHubAPIErrorResponse(ctx, "failed to list repository rulesets", resp, err), nil
 	}
-	defer func() { _ = resp.Body.Close() }()
 
 	return MarshalledTextResult(rulesets), nil
 }
@@ -373,10 +377,12 @@ func GetRepositoryRulesForBranch(ctx context.Context, client *github.Client, own
 	}
 
 	branchRules, resp, err := client.Repositories.ListRulesForBranch(ctx, owner, repo, branch, opts)
+	if resp != nil {
+		defer func() { _ = resp.Body.Close() }()
+	}
 	if err != nil {
 		return ghErrors.NewGitHubAPIErrorResponse(ctx, "failed to get repository rules for branch", resp, err), nil
 	}
-	defer func() { _ = resp.Body.Close() }()
 
 	return MarshalledTextResult(branchRules), nil
 }
@@ -449,10 +455,12 @@ func ListRepositoryRuleSuites(ctx context.Context, client *github.Client, owner,
 
 	var ruleSuites any
 	resp, err := client.Do(req, &ruleSuites)
+	if resp != nil {
+		defer func() { _ = resp.Body.Close() }()
+	}
 	if err != nil {
 		return ghErrors.NewGitHubAPIErrorResponse(ctx, "failed to list repository rule suites", resp, err), nil
 	}
-	defer func() { _ = resp.Body.Close() }()
 
 	return MarshalledTextResult(ruleSuites), nil
 }
@@ -469,10 +477,12 @@ func GetRepositoryRuleSuite(ctx context.Context, client *github.Client, owner, r
 
 	var ruleSuite any
 	resp, err := client.Do(req, &ruleSuite)
+	if resp != nil {
+		defer func() { _ = resp.Body.Close() }()
+	}
 	if err != nil {
 		return ghErrors.NewGitHubAPIErrorResponse(ctx, "failed to get repository rule suite", resp, err), nil
 	}
-	defer func() { _ = resp.Body.Close() }()
 
 	return MarshalledTextResult(ruleSuite), nil
 }
@@ -481,10 +491,12 @@ func GetRepositoryRuleSuite(ctx context.Context, client *github.Client, owner, r
 // ruleset by ID.
 func GetOrganizationRepositoryRuleset(ctx context.Context, client *github.Client, org string, rulesetID int64) (*mcp.CallToolResult, error) {
 	ruleset, resp, err := client.Organizations.GetRepositoryRuleset(ctx, org, rulesetID)
+	if resp != nil {
+		defer func() { _ = resp.Body.Close() }()
+	}
 	if err != nil {
 		return ghErrors.NewGitHubAPIErrorResponse(ctx, "failed to get organization repository ruleset", resp, err), nil
 	}
-	defer func() { _ = resp.Body.Close() }()
 
 	return MarshalledTextResult(ruleset), nil
 }
@@ -498,10 +510,12 @@ func ListOrganizationRepositoryRulesets(ctx context.Context, client *github.Clie
 	}
 
 	rulesets, resp, err := client.Organizations.ListAllRepositoryRulesets(ctx, org, opts)
+	if resp != nil {
+		defer func() { _ = resp.Body.Close() }()
+	}
 	if err != nil {
 		return ghErrors.NewGitHubAPIErrorResponse(ctx, "failed to list organization repository rulesets", resp, err), nil
 	}
-	defer func() { _ = resp.Body.Close() }()
 
 	return MarshalledTextResult(rulesets), nil
 }
@@ -510,10 +524,12 @@ func ListOrganizationRepositoryRulesets(ctx context.Context, client *github.Clie
 // ruleset by ID.
 func GetEnterpriseRepositoryRuleset(ctx context.Context, client *github.Client, enterprise string, rulesetID int64) (*mcp.CallToolResult, error) {
 	ruleset, resp, err := client.Enterprise.GetRepositoryRuleset(ctx, enterprise, rulesetID)
+	if resp != nil {
+		defer func() { _ = resp.Body.Close() }()
+	}
 	if err != nil {
 		return ghErrors.NewGitHubAPIErrorResponse(ctx, "failed to get enterprise repository ruleset", resp, err), nil
 	}
-	defer func() { _ = resp.Body.Close() }()
 
 	return MarshalledTextResult(ruleset), nil
 }
@@ -541,10 +557,12 @@ func ListEnterpriseRepositoryRulesets(ctx context.Context, client *github.Client
 
 	var rulesets any
 	resp, err := client.Do(req, &rulesets)
+	if resp != nil {
+		defer func() { _ = resp.Body.Close() }()
+	}
 	if err != nil {
 		return ghErrors.NewGitHubAPIErrorResponse(ctx, "failed to list enterprise repository rulesets", resp, err), nil
 	}
-	defer func() { _ = resp.Body.Close() }()
 
 	return MarshalledTextResult(rulesets), nil
 }
@@ -596,7 +614,7 @@ func CreateRepositoryRuleset(t translations.TranslationHelperFunc) inventory.Ser
 				return nil, nil, fmt.Errorf("failed to get GitHub client: %w", err)
 			}
 
-			switch strings.ToLower(level) {
+			switch level {
 			case "repository":
 				owner, err := RequiredParam[string](args, "owner")
 				if err != nil {
@@ -607,10 +625,12 @@ func CreateRepositoryRuleset(t translations.TranslationHelperFunc) inventory.Ser
 					return utils.NewToolResultError(err.Error()), nil, nil
 				}
 				created, resp, err := client.Repositories.CreateRuleset(ctx, owner, repo, ruleset)
+				if resp != nil {
+					defer func() { _ = resp.Body.Close() }()
+				}
 				if err != nil {
 					return ghErrors.NewGitHubAPIErrorResponse(ctx, "failed to create repository ruleset", resp, err), nil, nil
 				}
-				defer func() { _ = resp.Body.Close() }()
 				return MarshalledTextResult(created), nil, nil
 			case "organization":
 				org, err := RequiredParam[string](args, "org")
@@ -618,10 +638,12 @@ func CreateRepositoryRuleset(t translations.TranslationHelperFunc) inventory.Ser
 					return utils.NewToolResultError(err.Error()), nil, nil
 				}
 				created, resp, err := client.Organizations.CreateRepositoryRuleset(ctx, org, ruleset)
+				if resp != nil {
+					defer func() { _ = resp.Body.Close() }()
+				}
 				if err != nil {
 					return ghErrors.NewGitHubAPIErrorResponse(ctx, "failed to create organization repository ruleset", resp, err), nil, nil
 				}
-				defer func() { _ = resp.Body.Close() }()
 				return MarshalledTextResult(created), nil, nil
 			case "enterprise":
 				enterprise, err := RequiredParam[string](args, "enterprise")
@@ -629,10 +651,12 @@ func CreateRepositoryRuleset(t translations.TranslationHelperFunc) inventory.Ser
 					return utils.NewToolResultError(err.Error()), nil, nil
 				}
 				created, resp, err := client.Enterprise.CreateRepositoryRuleset(ctx, enterprise, ruleset)
+				if resp != nil {
+					defer func() { _ = resp.Body.Close() }()
+				}
 				if err != nil {
 					return ghErrors.NewGitHubAPIErrorResponse(ctx, "failed to create enterprise repository ruleset", resp, err), nil, nil
 				}
-				defer func() { _ = resp.Body.Close() }()
 				return MarshalledTextResult(created), nil, nil
 			default:
 				return utils.NewToolResultError(fmt.Sprintf("unknown level: %q (expected 'repository', 'organization', or 'enterprise')", level)), nil, nil
@@ -795,7 +819,8 @@ func buildRepositoryRulesetFromArgs(args map[string]any) (github.RepositoryRules
 	// rule parameters it does not recognize, which would let a typo (e.g.
 	// "require_code_owners_review" instead of "require_code_owner_review") create
 	// a weaker ruleset than the caller requested. Verify every requested rule
-	// type, and every supplied parameter key within it, survived the round-trip.
+	// type, and every supplied parameter key within it (recursively), survived
+	// the round-trip.
 	appliedRules, errResult := rulesetAppliedRules(ruleset.Rules)
 	if errResult != nil {
 		return github.RepositoryRuleset{}, errResult
@@ -805,22 +830,55 @@ func buildRepositoryRulesetFromArgs(args map[string]any) (github.RepositoryRules
 		if !ok {
 			return github.RepositoryRuleset{}, utils.NewToolResultError(fmt.Sprintf("unsupported or unrecognized rule type: %q", ruleType))
 		}
-		for key, value := range requestedRuleParameters[ruleType] {
-			if _, ok := appliedParameters[key]; ok {
-				continue
+		if requested := requestedRuleParameters[ruleType]; requested != nil {
+			if droppedPath := droppedKeyPath(requested, appliedParameters); droppedPath != "" {
+				return github.RepositoryRuleset{}, utils.NewToolResultError(fmt.Sprintf("rule %q: unsupported or unrecognized parameter: %q", ruleType, droppedPath))
 			}
-			if isZeroJSONValue(value) {
-				// A caller-supplied zero value (false, 0, "", empty array/object)
-				// is indistinguishable from an omitted field once round-tripped
-				// through a struct field tagged `omitempty`, so it isn't proof of
-				// an unrecognized key.
-				continue
-			}
-			return github.RepositoryRuleset{}, utils.NewToolResultError(fmt.Sprintf("rule %q: unsupported or unrecognized parameter: %q", ruleType, key))
+		}
+	}
+
+	// github.RepositoryRulesetConditions has the same silent-drop behavior for
+	// unrecognized keys (e.g. "ref_names" instead of "ref_name"), so verify the
+	// requested conditions survived the round-trip the same way.
+	if requestedConditions, ok := payload["conditions"].(map[string]any); ok {
+		appliedConditions, errResult := rulesetAppliedConditions(ruleset.Conditions)
+		if errResult != nil {
+			return github.RepositoryRuleset{}, errResult
+		}
+		if droppedPath := droppedKeyPath(requestedConditions, appliedConditions); droppedPath != "" {
+			return github.RepositoryRuleset{}, utils.NewToolResultError(fmt.Sprintf("conditions: unsupported or unrecognized key: %q", droppedPath))
 		}
 	}
 
 	return ruleset, nil
+}
+
+// droppedKeyPath recursively compares a caller-supplied object against its
+// round-tripped counterpart and returns the dotted path of the first key that
+// did not survive, or "" if every key survived. A caller-supplied key whose
+// value is a JSON zero value (false, 0, "", or an empty array/object) is
+// exempt, since it is indistinguishable from a field omitted by a
+// `json:",omitempty"` struct tag on the far side of the round-trip. Only
+// nested objects are recursed into; array elements are treated as opaque so
+// that reordering by the API cannot produce a false positive.
+func droppedKeyPath(requested, applied map[string]any) string {
+	for key, requestedValue := range requested {
+		appliedValue, ok := applied[key]
+		if !ok {
+			if isZeroJSONValue(requestedValue) {
+				continue
+			}
+			return key
+		}
+		requestedChild, requestedIsMap := requestedValue.(map[string]any)
+		appliedChild, appliedIsMap := appliedValue.(map[string]any)
+		if requestedIsMap && appliedIsMap {
+			if nested := droppedKeyPath(requestedChild, appliedChild); nested != "" {
+				return key + "." + nested
+			}
+		}
+	}
+	return ""
 }
 
 // isZeroJSONValue reports whether v is the JSON zero value for its type
@@ -847,8 +905,8 @@ func isZeroJSONValue(v any) bool {
 }
 
 // rulesetAppliedRules marshals the parsed rules back to the API's array form
-// and returns, for each rule type that was actually retained, the set of
-// parameter keys the corresponding go-github struct recognized.
+// and returns, for each rule type that was actually retained, the parameter
+// object the corresponding go-github struct recognized.
 func rulesetAppliedRules(rules *github.RepositoryRulesetRules) (map[string]map[string]any, *mcp.CallToolResult) {
 	applied := map[string]map[string]any{}
 	if rules == nil {
@@ -871,6 +929,26 @@ func rulesetAppliedRules(rules *github.RepositoryRulesetRules) (map[string]map[s
 			parameters = map[string]any{}
 		}
 		applied[rule.Type] = parameters
+	}
+	return applied, nil
+}
+
+// rulesetAppliedConditions marshals the parsed conditions back to the API's
+// object form and returns the keys that were actually retained.
+func rulesetAppliedConditions(conditions *github.RepositoryRulesetConditions) (map[string]any, *mcp.CallToolResult) {
+	if conditions == nil {
+		return map[string]any{}, nil
+	}
+	raw, err := json.Marshal(conditions)
+	if err != nil {
+		return nil, utils.NewToolResultErrorFromErr("failed to validate ruleset conditions", err)
+	}
+	var applied map[string]any
+	if err := json.Unmarshal(raw, &applied); err != nil {
+		return nil, utils.NewToolResultErrorFromErr("failed to validate ruleset conditions", err)
+	}
+	if applied == nil {
+		applied = map[string]any{}
 	}
 	return applied, nil
 }

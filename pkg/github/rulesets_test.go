@@ -375,6 +375,36 @@ func Test_RepositoryRulesetRead(t *testing.T) {
 		require.True(t, result.IsError)
 		assert.Contains(t, getErrorResult(t, result).Text, "unknown level")
 	})
+
+	t.Run("mismatched-case level is rejected rather than silently normalized", func(t *testing.T) {
+		// The scope challenge in rulesetReadScopeAccess matches "level" with an
+		// exact, case-sensitive comparison. If the handler instead normalized case
+		// (e.g. via strings.ToLower) before dispatching, a caller could send
+		// "Organization" to reach the organization-level read while the OAuth
+		// middleware -- which sees the raw, un-normalized argument -- would find no
+		// case matching "organization" and issue no scope challenge at all,
+		// letting an under-scoped token read organization rulesets for free.
+		called := false
+		client := mustNewGHClient(t, MockHTTPClientWithHandlers(map[string]http.HandlerFunc{
+			"GET /orgs/{org}/rulesets": func(w http.ResponseWriter, r *http.Request) {
+				called = true
+				mockResponse(t, http.StatusOK, []*github.RepositoryRuleset{})(w, r)
+			},
+		}))
+		deps := BaseDeps{Client: client}
+		handler := toolDef.Handler(deps)
+		request := createMCPRequest(map[string]any{"level": "Organization", "method": "list", "org": "octo"})
+
+		result, err := handler(ContextWithDeps(context.Background(), deps), &request)
+		require.NoError(t, err)
+		require.True(t, result.IsError)
+		assert.Contains(t, getErrorResult(t, result).Text, "unknown level")
+		assert.False(t, called, "a mismatched-case level must not reach the organization-level API call")
+
+		// The scope challenge must independently agree: it must not treat
+		// "Organization" as a recognized level either.
+		assert.Empty(t, toolDef.ScopeAccess.Challenge(map[string]any{"level": "Organization"}, nil))
+	})
 }
 
 func Test_CreateRepositoryRuleset(t *testing.T) {
@@ -668,6 +698,108 @@ func Test_CreateRepositoryRuleset(t *testing.T) {
 		assert.Equal(t, github.BypassMode("exempt"), *capturedBody.BypassActors[0].BypassMode)
 	})
 
+	t.Run("unrecognized top-level condition key is rejected", func(t *testing.T) {
+		// "ref_names" is a plausible typo for the real condition key "ref_name".
+		// github.RepositoryRulesetConditions silently drops unknown keys during
+		// JSON unmarshal, so without this check the ruleset would be created with
+		// no ref_name condition at all (applying to every ref) instead of
+		// surfacing the mistake.
+		called := false
+		client := mustNewGHClient(t, MockHTTPClientWithHandlers(map[string]http.HandlerFunc{
+			"POST /repos/{owner}/{repo}/rulesets": func(w http.ResponseWriter, _ *http.Request) {
+				called = true
+				w.WriteHeader(http.StatusCreated)
+			},
+		}))
+		deps := BaseDeps{Client: client}
+		handler := toolDef.Handler(deps)
+		request := createMCPRequest(map[string]any{
+			"level":       "repository",
+			"owner":       "owner",
+			"repo":        "repo",
+			"name":        "x",
+			"enforcement": "active",
+			"rules":       []any{map[string]any{"type": "creation"}},
+			"conditions": map[string]any{
+				"ref_names": map[string]any{ // typo: should be ref_name
+					"include": []any{"refs/heads/main"},
+					"exclude": []any{},
+				},
+			},
+		})
+
+		result, err := handler(ContextWithDeps(context.Background(), deps), &request)
+		require.NoError(t, err)
+		require.True(t, result.IsError)
+		assert.Contains(t, getErrorResult(t, result).Text, "ref_names")
+		assert.False(t, called, "request must not be sent when a condition key is unrecognized")
+	})
+
+	t.Run("unrecognized nested condition key is rejected", func(t *testing.T) {
+		called := false
+		client := mustNewGHClient(t, MockHTTPClientWithHandlers(map[string]http.HandlerFunc{
+			"POST /repos/{owner}/{repo}/rulesets": func(w http.ResponseWriter, _ *http.Request) {
+				called = true
+				w.WriteHeader(http.StatusCreated)
+			},
+		}))
+		deps := BaseDeps{Client: client}
+		handler := toolDef.Handler(deps)
+		request := createMCPRequest(map[string]any{
+			"level":       "repository",
+			"owner":       "owner",
+			"repo":        "repo",
+			"name":        "x",
+			"enforcement": "active",
+			"rules":       []any{map[string]any{"type": "creation"}},
+			"conditions": map[string]any{
+				"ref_name": map[string]any{
+					"includes": []any{"refs/heads/main"}, // typo: should be include
+				},
+			},
+		})
+
+		result, err := handler(ContextWithDeps(context.Background(), deps), &request)
+		require.NoError(t, err)
+		require.True(t, result.IsError)
+		assert.Contains(t, getErrorResult(t, result).Text, "ref_name.includes")
+		assert.False(t, called, "request must not be sent when a nested condition key is unrecognized")
+	})
+
+	t.Run("valid conditions round-trip and are not misflagged", func(t *testing.T) {
+		var capturedBody []byte
+		client := mustNewGHClient(t, MockHTTPClientWithHandlers(map[string]http.HandlerFunc{
+			"POST /repos/{owner}/{repo}/rulesets": func(w http.ResponseWriter, r *http.Request) {
+				capturedBody, _ = io.ReadAll(r.Body)
+				w.WriteHeader(http.StatusCreated)
+				_, _ = w.Write(capturedBody)
+			},
+		}))
+		deps := BaseDeps{Client: client}
+		handler := toolDef.Handler(deps)
+		request := createMCPRequest(map[string]any{
+			"level":       "repository",
+			"owner":       "owner",
+			"repo":        "repo",
+			"name":        "x",
+			"enforcement": "active",
+			"rules":       []any{map[string]any{"type": "creation"}},
+			"conditions": map[string]any{
+				"ref_name": map[string]any{
+					"include": []any{"refs/heads/main"},
+					"exclude": []any{},
+				},
+			},
+		})
+
+		result, err := handler(ContextWithDeps(context.Background(), deps), &request)
+		require.NoError(t, err)
+		if result.IsError {
+			t.Fatalf("unexpected error: %s", getErrorResult(t, result).Text)
+		}
+		assert.NotEmpty(t, capturedBody)
+	})
+
 	t.Run("organization level", func(t *testing.T) {
 		client := mustNewGHClient(t, MockHTTPClientWithHandlers(map[string]http.HandlerFunc{
 			"POST /orgs/{org}/rulesets": func(w http.ResponseWriter, r *http.Request) {
@@ -771,6 +903,40 @@ func Test_CreateRepositoryRuleset(t *testing.T) {
 		require.NoError(t, err)
 		require.True(t, result.IsError)
 		assert.Contains(t, getErrorResult(t, result).Text, "unknown level")
+	})
+
+	t.Run("mismatched-case level is rejected rather than silently normalized", func(t *testing.T) {
+		// Mirrors the read-tool regression above: rulesetWriteScopeAccess only
+		// recognizes an exact, lowercase "organization"/"enterprise" match. If the
+		// handler normalized case before dispatching, "Organization" would reach
+		// client.Organizations.CreateRepositoryRuleset while the OAuth middleware
+		// -- which challenges on the raw argument -- would see no case match and
+		// require no admin:org scope at all, letting an under-scoped token create
+		// organization-wide rulesets for free.
+		called := false
+		client := mustNewGHClient(t, MockHTTPClientWithHandlers(map[string]http.HandlerFunc{
+			"POST /orgs/{org}/rulesets": func(w http.ResponseWriter, _ *http.Request) {
+				called = true
+				w.WriteHeader(http.StatusCreated)
+			},
+		}))
+		deps := BaseDeps{Client: client}
+		handler := toolDef.Handler(deps)
+		request := createMCPRequest(map[string]any{
+			"level":       "Organization",
+			"org":         "octo",
+			"name":        "org protection",
+			"enforcement": "active",
+			"rules":       []any{map[string]any{"type": "creation"}},
+		})
+
+		result, err := handler(ContextWithDeps(context.Background(), deps), &request)
+		require.NoError(t, err)
+		require.True(t, result.IsError)
+		assert.Contains(t, getErrorResult(t, result).Text, "unknown level")
+		assert.False(t, called, "a mismatched-case level must not reach the organization-level create call")
+
+		assert.Empty(t, toolDef.ScopeAccess.Challenge(map[string]any{"level": "Organization"}, nil))
 	})
 }
 
