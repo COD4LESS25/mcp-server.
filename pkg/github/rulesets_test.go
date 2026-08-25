@@ -667,6 +667,94 @@ func Test_CreateRepositoryRuleset(t *testing.T) {
 		assert.NotEmpty(t, capturedBody)
 	})
 
+	t.Run("unrecognized key inside a rule parameter array element is rejected", func(t *testing.T) {
+		// "integration_ids" is a plausible typo for the real per-check field
+		// "integration_id" on required_status_checks[].  Unlike the top-level
+		// rule/condition round-trip, this array is produced by our own local
+		// JSON marshal/unmarshal of the go-github struct (not a remote API
+		// response), so element order is guaranteed stable and comparing by
+		// index is safe. Without this check, the typo would silently vanish and
+		// the resulting rule would accept a status check from any integration
+		// instead of only the one requested.
+		called := false
+		client := mustNewGHClient(t, MockHTTPClientWithHandlers(map[string]http.HandlerFunc{
+			"POST /repos/{owner}/{repo}/rulesets": func(w http.ResponseWriter, _ *http.Request) {
+				called = true
+				w.WriteHeader(http.StatusCreated)
+			},
+		}))
+		deps := BaseDeps{Client: client}
+		handler := toolDef.Handler(deps)
+		request := createMCPRequest(map[string]any{
+			"level":       "repository",
+			"owner":       "owner",
+			"repo":        "repo",
+			"name":        "x",
+			"enforcement": "active",
+			"rules": []any{
+				map[string]any{
+					"type": "required_status_checks",
+					"parameters": map[string]any{
+						"required_status_checks": []any{
+							map[string]any{
+								"context":         "ci",
+								"integration_ids": float64(42), // typo: should be integration_id
+							},
+						},
+						"strict_required_status_checks_policy": true,
+					},
+				},
+			},
+		})
+
+		result, err := handler(ContextWithDeps(context.Background(), deps), &request)
+		require.NoError(t, err)
+		require.True(t, result.IsError)
+		assert.Contains(t, getErrorResult(t, result).Text, "required_status_checks[0].integration_ids")
+		assert.False(t, called, "request must not be sent when a nested array element key is unrecognized")
+	})
+
+	t.Run("valid rule parameter array elements round-trip and are not misflagged", func(t *testing.T) {
+		var capturedBody []byte
+		client := mustNewGHClient(t, MockHTTPClientWithHandlers(map[string]http.HandlerFunc{
+			"POST /repos/{owner}/{repo}/rulesets": func(w http.ResponseWriter, r *http.Request) {
+				capturedBody, _ = io.ReadAll(r.Body)
+				w.WriteHeader(http.StatusCreated)
+				_, _ = w.Write(capturedBody)
+			},
+		}))
+		deps := BaseDeps{Client: client}
+		handler := toolDef.Handler(deps)
+		request := createMCPRequest(map[string]any{
+			"level":       "repository",
+			"owner":       "owner",
+			"repo":        "repo",
+			"name":        "x",
+			"enforcement": "active",
+			"rules": []any{
+				map[string]any{
+					"type": "required_status_checks",
+					"parameters": map[string]any{
+						"required_status_checks": []any{
+							map[string]any{
+								"context":        "ci",
+								"integration_id": float64(42),
+							},
+						},
+						"strict_required_status_checks_policy": true,
+					},
+				},
+			},
+		})
+
+		result, err := handler(ContextWithDeps(context.Background(), deps), &request)
+		require.NoError(t, err)
+		if result.IsError {
+			t.Fatalf("unexpected error: %s", getErrorResult(t, result).Text)
+		}
+		assert.NotEmpty(t, capturedBody)
+	})
+
 	t.Run("bypass_actors accepts exempt bypass mode and enterprise actor types", func(t *testing.T) {
 		var capturedBody github.RepositoryRuleset
 		client := mustNewGHClient(t, MockHTTPClientWithHandlers(map[string]http.HandlerFunc{

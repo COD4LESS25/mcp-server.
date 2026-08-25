@@ -869,13 +869,15 @@ func buildRepositoryRulesetFromArgs(args map[string]any) (github.RepositoryRules
 }
 
 // droppedKeyPath recursively compares a caller-supplied object against its
-// round-tripped counterpart and returns the dotted path of the first key that
-// did not survive, or "" if every key survived. A caller-supplied key whose
-// value is a JSON zero value (false, 0, "", or an empty array/object) is
-// exempt, since it is indistinguishable from a field omitted by a
-// `json:",omitempty"` struct tag on the far side of the round-trip. Only
-// nested objects are recursed into; array elements are treated as opaque so
-// that reordering by the API cannot produce a false positive.
+// round-tripped counterpart and returns the path of the first key or array
+// element that did not survive (e.g. "required_status_checks[0].integration_id"),
+// or "" if everything survived. A caller-supplied value that is a JSON zero
+// value (false, 0, "", or an empty array/object) is exempt, since it is
+// indistinguishable from a field omitted by a `json:",omitempty"` struct tag
+// on the far side of the round-trip. This round-trip is entirely local (our
+// own JSON marshal/unmarshal of a go-github struct, not a remote API
+// response), so slice order and length are preserved deterministically and
+// array elements are safe to compare by index.
 func droppedKeyPath(requested, applied map[string]any) string {
 	for key, requestedValue := range requested {
 		appliedValue, ok := applied[key]
@@ -885,15 +887,47 @@ func droppedKeyPath(requested, applied map[string]any) string {
 			}
 			return key
 		}
-		requestedChild, requestedIsMap := requestedValue.(map[string]any)
-		appliedChild, appliedIsMap := appliedValue.(map[string]any)
-		if requestedIsMap && appliedIsMap {
-			if nested := droppedKeyPath(requestedChild, appliedChild); nested != "" {
-				return key + "." + nested
-			}
+		if nested := droppedValuePath(requestedValue, appliedValue); nested != "" {
+			return key + nested
 		}
 	}
 	return ""
+}
+
+// droppedValuePath recurses into map and array values on behalf of
+// droppedKeyPath. It returns a path suffix beginning with "." (object key) or
+// "[i]" (array index), or "" when requested and applied agree closely enough.
+func droppedValuePath(requested, applied any) string {
+	switch requestedTyped := requested.(type) {
+	case map[string]any:
+		appliedMap, ok := applied.(map[string]any)
+		if !ok {
+			return ""
+		}
+		if nested := droppedKeyPath(requestedTyped, appliedMap); nested != "" {
+			return "." + nested
+		}
+		return ""
+	case []any:
+		appliedArr, ok := applied.([]any)
+		if !ok {
+			return ""
+		}
+		for i, requestedElem := range requestedTyped {
+			if i >= len(appliedArr) {
+				if isZeroJSONValue(requestedElem) {
+					continue
+				}
+				return fmt.Sprintf("[%d]", i)
+			}
+			if nested := droppedValuePath(requestedElem, appliedArr[i]); nested != "" {
+				return fmt.Sprintf("[%d]%s", i, nested)
+			}
+		}
+		return ""
+	default:
+		return ""
+	}
 }
 
 // isZeroJSONValue reports whether v is the JSON zero value for its type
